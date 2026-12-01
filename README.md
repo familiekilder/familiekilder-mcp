@@ -54,13 +54,21 @@ Vil du bruke Claude eller ChatGPT i nettleseren eller på mobilen, må serveren 
 
 ## Kom i gang
 
-Installer med en lokal kodeagent, eller gjør det selv i terminalen. Så åpner veiviseren i nettleseren, der du logger inn og kobler til tjenestene dine.
+Kjør kommandoen i terminalen i mappen der du vil ha `familiekilder-mcp`. Den krever Python 3.11+, laster ned og gjør maskinen klar i `familiekilder-mcp/`, og åpner [oppsettssiden](https://familiekilder.github.io/familiekilder-mcp/oppsett/) i nettleseren, som kobler til den lokale veiviseren på `http://127.0.0.1:28417`.
 
-Lim inn i Claude Code, Claude Desktop (Code) eller ChatGPT/Codex:
+macOS og Linux:
 
-> Installer familiekilder-mcp fra https://github.com/familiekilder/familiekilder-mcp i ~/familiekilder-mcp. Prosjektet krever Python 3.11+ og Brave, Google Chrome eller Microsoft Edge, på macOS, Windows eller Linux. Kjør scripts/setup.py med Python i bakgrunnen. Det åpner den faste oppsettssiden https://familiekilder.github.io/familiekilder-mcp/oppsett/, som kobler til den lokale veiviseren på http://127.0.0.1:28417. Innlogging og resten av oppsettet gjør jeg selv der.
+```sh
+s=$(curl -fsSL https://familiekilder.github.io/familiekilder-mcp/install.sh) && sh -c "$s"
+```
 
-Manuelt: kjør `python3 scripts/setup.py` (`py scripts\setup.py` på Windows). Se [oppsettsveiledningen](docs/kom-i-gang.md).
+Windows (PowerShell):
+
+```powershell
+irm https://familiekilder.github.io/familiekilder-mcp/install.ps1 | iex
+```
+
+Foretrekker du å installere manuelt eller med en kodeagent, se [oppsettsveiledningen](docs/kom-i-gang.md) og [agentoppsett](docs/agentoppsett.md).
 
 Si gjerne fra under [Discussions](https://github.com/familiekilder/familiekilder-mcp/discussions) hvordan det gikk, også når det virker.
 

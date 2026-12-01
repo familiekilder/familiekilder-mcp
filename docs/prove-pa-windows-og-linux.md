@@ -81,8 +81,9 @@ Dette er de samme kommandoene som i [Kom i gang](kom-i-gang.md#last-ned-og-insta
    trenger ikke nettleservinduet: du limer inn et token, se
    [Hoopit](hoopit-ingestion.md).
    Veiviseren skal vise at innloggingen er lagret.
-5. **AI-assistenten.** Åpne steg 2. Veiviseren legger koblingen inn i Claude
-   Desktop, Claude Code og ChatGPT / Codex når den finner dem på maskinen.
+5. **AI-assistenten.** Åpne steg 2. Veiviseren viser hvilke av Claude
+   Desktop, Claude Code og ChatGPT / Codex den har funnet. Velg **Koble til**
+   på appen du vil bruke. Veiviseren skal vise at koblingen er lagt inn.
 6. **Prøv forbindelsen** i steg 3. Den skal si at den lokale forbindelsen
    virker. Den henter ingen beskjeder.
 7. **Start AI-appen på nytt** og spør for eksempel: «Hva har kommet fra Spond

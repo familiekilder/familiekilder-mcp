@@ -137,19 +137,62 @@ class SetupHttpTests(SetupServerCase):
         self.assertEqual(status, 200)
         self.assertTrue((self.home / ".codex/config.toml").exists())
 
-    def test_connect_without_a_client_registers_every_app_found(self):
+    def test_connect_requires_a_named_client_and_state_advertises_disconnect(self):
         (self.home / ".claude").mkdir()
-        status, _, _ = self.request("/api/connect", method="POST", value={})
-        self.assertEqual(status, 200)
-        self.assertTrue((self.home / ".claude.json").exists())
+        # An already open page from before named clients sends {} on step 2; it registers nothing.
+        self.assertEqual(self.request("/api/connect", method="POST", value={})[0], 200)
+        for bad_payload in ({"client": None}, {"client": "other"}, {"client": ["codex"]}):
+            with self.subTest(payload=bad_payload):
+                status, _, body = self.request("/api/connect", method="POST", value=bad_payload)
+                self.assertEqual(status, 400)
+                self.assertIn("Ukjent AI-app", json.loads(body)["error"])
+        self.assertFalse((self.home / ".claude.json").exists())
         self.assertFalse((self.home / ".codex").exists())
-        clients = {client["id"]: client for client in json.loads(self.request("/api/state")[2])["clients"]}
+        state = json.loads(self.request("/api/state")[2])
+        self.assertEqual(state["capabilities"], {"disconnect_client": True})
+        clients = {client["id"]: client for client in state["clients"]}
         self.assertEqual(list(clients), ["claude", "claude-code", "codex"])
-        self.assertTrue(clients["claude-code"]["configured"])
+        self.assertTrue(clients["claude-code"]["detected"])
+        self.assertFalse(clients["claude-code"]["present"])
         self.assertFalse(clients["codex"]["detected"])
-        status, _, body = self.request("/api/connect", method="POST", value={"client": "other"})
-        self.assertEqual(status, 400)
-        self.assertIn("Ukjent AI-app", json.loads(body)["error"])
+
+    def test_client_disconnect_removes_registration_and_requires_valid_post(self):
+        self.assertEqual(self.request("/api/disconnect?client=codex")[0], 404)
+        self.request("/api/connect", method="POST", value={"client": "codex"})
+        clients = {client["id"]: client for client in json.loads(self.request("/api/state")[2])["clients"]}
+        self.assertTrue(clients["codex"]["configured"])
+
+        for headers in (
+            {"Host": "attacker.invalid"},
+            {"Origin": "https://attacker.invalid"},
+            {"X-Setup-Token": "wrong"},
+            {"Sec-Fetch-Site": "cross-site"},
+        ):
+            with self.subTest(headers=headers):
+                self.assertEqual(
+                    self.request("/api/disconnect", method="POST", value={"client": "codex"}, headers=headers)[0],
+                    403,
+                )
+        clients = {client["id"]: client for client in json.loads(self.request("/api/state")[2])["clients"]}
+        self.assertTrue(clients["codex"]["configured"])
+
+        for bad_client in (None, "", "other", ["codex"], 123):
+            with self.subTest(bad_client=bad_client):
+                status, _, body = self.request("/api/disconnect", method="POST", value={"client": bad_client})
+                self.assertEqual(status, 400)
+                self.assertIn("Ukjent AI-app", json.loads(body)["error"])
+
+        status, _, _ = self.request("/api/disconnect", method="POST", value={"client": "codex"})
+        self.assertEqual(status, 200)
+        clients = {client["id"]: client for client in json.loads(self.request("/api/state")[2])["clients"]}
+        self.assertTrue(clients["codex"]["detected"])
+        self.assertFalse(clients["codex"]["registered"])
+        self.assertFalse(clients["codex"]["configured"])
+
+        # Disconnecting an undetected client succeeds as a no-op without creating files.
+        status, _, _ = self.request("/api/disconnect", method="POST", value={"client": "claude"})
+        self.assertEqual(status, 200)
+        self.assertFalse((self.home / ".config/Claude").exists())
 
     def test_login_browser_is_shown_and_chosen_by_explicit_post(self):
         from familiekilder.browsers import BrowserApp, saved_browser
@@ -963,6 +1006,7 @@ class StatusAndGuardTests(SetupServerCase):
             ("/api/token", "POST", "content-type, x-setup-token"),
             ("/api/job", "POST", "content-type, x-setup-token"),
             ("/api/connect", "POST", "content-type, x-setup-token"),
+            ("/api/disconnect", "POST", "content-type, x-setup-token"),
             ("/api/service", "POST", "content-type, x-setup-token"),
             ("/api/browser", "POST", "content-type, x-setup-token"),
             ("/api/close", "POST", "content-type, x-setup-token"),
@@ -1139,7 +1183,7 @@ class StatusAndGuardTests(SetupServerCase):
         self.assertEqual(status, 403)
         self.assertEqual(headers.get("access-control-allow-origin"), setup_page.PAGES_ORIGIN)
 
-        # POST /api/connect from PAGES_ORIGIN succeeds with token and CORS headers.
+        # POST /api/connect and POST /api/disconnect from PAGES_ORIGIN succeed with token and CORS headers.
         status, headers, _ = self.raw_request(
             "POST",
             "/api/connect",
@@ -1149,6 +1193,20 @@ class StatusAndGuardTests(SetupServerCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers.get("access-control-allow-origin"), setup_page.PAGES_ORIGIN)
         self.assertTrue((self.home / ".codex/config.toml").exists())
+
+        status, headers, _ = self.raw_request(
+            "POST",
+            "/api/disconnect",
+            [*pages_get_headers, ("Content-Type", "application/json")],
+            b'{"client":"codex"}',
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("access-control-allow-origin"), setup_page.PAGES_ORIGIN)
+        clients = {
+            client["id"]: client
+            for client in json.loads(self.raw_request("GET", "/api/state", pages_get_headers)[2])["clients"]
+        }
+        self.assertFalse(clients["codex"]["registered"])
 
         # Foreign origin is rejected without ACAO even if it somehow holds the token.
         status, headers, _ = self.raw_request(
@@ -1173,6 +1231,7 @@ class StatusAndGuardTests(SetupServerCase):
             ("get_double_slash", "GET", "//api/state", b""),
             ("get_session", "GET", setup_page.SESSION_PATH, b""),
             ("post_query", "POST", "/api/connect?x=1", b'{"client":"codex"}'),
+            ("post_disconnect_query", "POST", "/api/disconnect?x=1", b'{"client":"codex"}'),
             ("post_get_only", "POST", "/api/state", b"{}"),
         ):
             with self.subTest(smuggle=label):
@@ -1233,6 +1292,7 @@ class StatusAndGuardTests(SetupServerCase):
             ("post_session", "POST", setup_page.SESSION_PATH, [("Host", local_host), ("Origin", setup_page.PAGES_ORIGIN), ("Content-Type", "application/json")], b"{}"),
             ("get_state_with_token", "GET", "/api/state", [("Host", local_host), ("Origin", setup_page.PAGES_ORIGIN), ("X-Setup-Token", local_server.token)], b""),
             ("post_connect_with_token", "POST", "/api/connect", [("Host", local_host), ("Origin", setup_page.PAGES_ORIGIN), ("X-Setup-Token", local_server.token), ("Content-Type", "application/json")], b'{"client":"codex"}'),
+            ("post_disconnect_with_token", "POST", "/api/disconnect", [("Host", local_host), ("Origin", setup_page.PAGES_ORIGIN), ("X-Setup-Token", local_server.token), ("Content-Type", "application/json")], b'{"client":"codex"}'),
         ]
         for name, method, path, req_headers, body in pages_cases:
             with self.subTest(case=name):
@@ -1630,12 +1690,17 @@ class FakeAbortController {
   }
 }
 
-const okState = (root = '~/familiekilder-remote', clients = []) => ({
+const okState = (
+  root = '~/familiekilder-remote',
+  clients = [],
+  capabilities = { disconnect_client: true },
+) => ({
   version: '1.0.0',
   data_root: root,
   services: [],
   job: null,
   tested: false,
+  ...(capabilities === null ? {} : { capabilities }),
   clients,
   browsers: { installed: [], chosen: 'auto', used: null },
   dependencies: { browser: false, pdf: false, word: false },
@@ -1654,19 +1719,28 @@ const okState = (root = '~/familiekilder-remote', clients = []) => ({
   let stateMode = 'ok';
   let currentRoot = '~/profil-a';
   let connectWrites = [];
+  let disconnectWrites = [];
   let disconnectCount = 0;
   let closedCount = 0;
   let expiredCount = 0;
   let resolveSlowConnect;
   let firstConnectPending = true;
-  let holdConnectClientsState = false;
-  let resolveDelayedClientState;
+  let holdClientAction = false;
+  let resolveDelayedClientAction;
+  let holdNextStatePoll = false;
+  let resolveDelayedPoll;
+  let stateClients = [];
 
+  const selectorNodes = new Map();
+  const queryNode = (sel) => {
+    if (!selectorNodes.has(sel)) selectorNodes.set(sel, makeNode('div', sel));
+    return selectorNodes.get(sel);
+  };
   const document = {
     getElementById: byId,
     querySelector(sel) {
       if (sel === 'meta[name="setup-token"]') return null;
-      return makeNode('button');
+      return queryNode(sel);
     },
     querySelectorAll() { return []; },
     createElement(tag) { return makeNode(tag); },
@@ -1687,15 +1761,23 @@ const okState = (root = '~/familiekilder-remote', clients = []) => ({
         firstConnectPending = false;
         return new Promise((resolve) => { resolveSlowConnect = resolve; });
       }
-      if (url === 'http://127.0.0.1:28417/api/state' && holdConnectClientsState) {
-        holdConnectClientsState = false;
-        return new Promise((resolve) => { resolveDelayedClientState = resolve; });
+      if (url === 'http://127.0.0.1:28417/api/state' && holdNextStatePoll) {
+        holdNextStatePoll = false;
+        return new Promise((resolve) => { resolveDelayedPoll = resolve; });
       }
       if (url === 'http://127.0.0.1:28417/api/doctor') {
         return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ text: 'OK', report: {} }) });
       }
       if (url === 'http://127.0.0.1:28417/api/connect') {
-        connectWrites.push(opts.headers['X-Setup-Token']);
+        connectWrites.push({ token: opts.headers['X-Setup-Token'], body: JSON.parse(opts.body) });
+        if (holdClientAction) {
+          holdClientAction = false;
+          return new Promise((resolve) => { resolveDelayedClientAction = resolve; });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
+      }
+      if (url === 'http://127.0.0.1:28417/api/disconnect') {
+        disconnectWrites.push({ token: opts.headers['X-Setup-Token'], body: JSON.parse(opts.body) });
         return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
       }
       if (url === 'http://127.0.0.1:28417/api/close') {
@@ -1713,7 +1795,7 @@ const okState = (root = '~/familiekilder-remote', clients = []) => ({
       if (stateMode === 'network') {
         return Promise.reject(new TypeError('Failed to fetch'));
       }
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(okState(currentRoot)) });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(okState(currentRoot, stateClients)) });
     },
     setInterval() { activeIntervals += 1; return nextInterval++; },
     clearInterval() { activeIntervals -= 1; },
@@ -1748,19 +1830,87 @@ const okState = (root = '~/familiekilder-remote', clients = []) => ({
   assert.equal(activeIntervals, 1);
   assert.equal(byId('data-root').textContent, 'Datamappe: ~/profil-a');
 
-  // 2. Cross-session async race: delayed connectClients() from session A must NOT write to session B.
-  holdConnectClientsState = true;
-  const staleClientConnect = context.connectClients();
+  // 2. Step 2 never auto-installs; renderClients shows detection dots and only allows actions on detected/registered clients.
+  context.render(okState('~/profil-a', [
+    { id: 'claude', detected: false, registered: false, configured: false, error: false },
+    { id: 'claude-code', detected: true, registered: false, configured: false, error: false },
+    { id: 'codex', detected: true, registered: true, configured: true, error: false },
+  ]));
+  context.showStep(2, { focus: false });
+  assert.deepEqual(connectWrites, []);
+  assert.equal(queryNode('[data-client-card="claude"]').dataset.detected, 'false');
+  assert.equal(byId('claude-detected-label').textContent, 'Ikke funnet');
+  assert.equal(queryNode('[data-client="claude"]').hidden, true);
+  assert.equal(queryNode('[data-client-remove="claude"]').hidden, true);
+
+  assert.equal(queryNode('[data-client-card="claude-code"]').dataset.detected, 'true');
+  assert.equal(byId('claude-code-detected-label').textContent, 'Funnet');
+  assert.equal(queryNode('[data-client="claude-code"]').hidden, false);
+  assert.equal(queryNode('[data-client="claude-code"]').textContent, 'Koble til');
+  assert.equal(queryNode('[data-client-remove="claude-code"]').hidden, true);
+
+  assert.equal(queryNode('[data-client-card="codex"]').dataset.detected, 'true');
+  assert.equal(byId('codex-status').textContent, 'Koblet til.');
+  assert.equal(queryNode('[data-client="codex"]').hidden, true);
+  assert.equal(queryNode('[data-client-remove="codex"]').hidden, false);
+  assert.equal(queryNode('[data-client-remove="codex"]').textContent, 'Fjern kobling');
+
+  // Registered for another installation shows both update and remove buttons.
+  context.render(okState('~/profil-a', [
+    { id: 'codex', detected: true, present: true, registered: true, configured: false, error: false },
+  ]));
+  assert.equal(byId('codex-status').textContent, 'Koblet til en annen installasjon.');
+  assert.equal(queryNode('[data-client="codex"]').hidden, false);
+  assert.equal(queryNode('[data-client="codex"]').textContent, 'Oppdater kobling');
+  assert.equal(queryNode('[data-client-remove="codex"]').hidden, false);
+  assert.equal(queryNode('[data-client-remove="codex"]').textContent, 'Fjern kobling');
+
+  // Disabled entry (present=true, registered=false) still allows both re-enabling and removing.
+  context.render(okState('~/profil-a', [
+    { id: 'codex', detected: true, present: true, registered: false, configured: false, error: false },
+  ]));
+  assert.equal(byId('codex-status').textContent, 'Koblingen er slått av i appen.');
+  assert.equal(queryNode('[data-client="codex"]').hidden, false);
+  assert.equal(queryNode('[data-client="codex"]').textContent, 'Koble til');
+  assert.equal(queryNode('[data-client-remove="codex"]').hidden, false);
+  assert.equal(queryNode('[data-client-remove="codex"]').textContent, 'Fjern kobling');
+
+  // Older protocol-2 server without disconnect_client capability hides remove button.
+  context.render(okState('~/profil-a', [
+    { id: 'codex', detected: true, present: true, registered: true, configured: true, error: false },
+  ], null));
+  assert.equal(queryNode('[data-client-remove="codex"]').hidden, true);
+
+  // Cross-session async race: a delayed performClientAction from session A must NOT update session B.
+  holdClientAction = true;
+  const staleAction = context.performClientAction('/api/connect', 'codex', 'Koblingen er lagt til i ChatGPT / Codex.');
   win.FamiliekilderSetup.disconnect();
   currentRoot = '~/profil-b';
   await win.FamiliekilderSetup.connect({ origin: 'http://127.0.0.1:28417', token: 'tok-session-b', ...callbacks });
-  resolveDelayedClientState({
+  resolveDelayedClientAction({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
+  await staleAction;
+  assert.equal(byId('info').textContent, '');
+  assert.equal(byId('data-root').textContent, 'Datamappe: ~/profil-b');
+
+  // Delayed pre-action poll resolving AFTER performClientAction must NOT undo fresh state.
+  stateClients = [{ id: 'codex', detected: true, present: true, registered: true, configured: true, error: false }];
+  holdNextStatePoll = true;
+  const delayedPoll = context.refresh();
+  stateClients = [{ id: 'codex', detected: true, present: false, registered: false, configured: false, error: false }];
+  await context.performClientAction('/api/disconnect', 'codex', 'Koblingen er fjernet fra ChatGPT / Codex.');
+  assert.deepEqual(disconnectWrites, [{ token: 'tok-session-b', body: { client: 'codex' } }]);
+  assert.equal(byId('info').textContent, 'Koblingen er fjernet fra ChatGPT / Codex.');
+  assert.equal(byId('codex-status').textContent, 'Ikke koblet til ennå.');
+  resolveDelayedPoll({
     ok: true,
     status: 200,
-    json: () => Promise.resolve(okState('~/profil-a', [{ id: 'codex', detected: true, configured: false }])),
+    json: () => Promise.resolve(okState('~/profil-b', [
+      { id: 'codex', detected: true, present: true, registered: true, configured: true, error: false },
+    ])),
   });
-  await staleClientConnect;
-  assert.deepEqual(connectWrites, []);
+  await delayedPoll;
+  assert.equal(byId('codex-status').textContent, 'Ikke koblet til ennå.');
+  stateClients = [];
 
   // 3. 403 process switch closes open credential dialog, wipes sensitive inputs, and loads new profile.
   byId('token-dialog').showModal();

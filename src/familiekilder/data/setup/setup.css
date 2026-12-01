@@ -378,19 +378,51 @@ summary {
   display: flex;
   flex-direction: column;
 }
+.client-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 20px;
+}
 .client p {
   color: var(--muted);
   font-size: 14px;
-}
-.client .connect {
-  margin-top: auto;
 }
 .client-mark {
   font:
     25px 'Avenir Next',
     sans-serif;
   color: var(--blue);
-  margin-bottom: 24px;
+  line-height: 1;
+}
+.client-detected {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.client-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--muted);
+}
+.client[data-detected='true'] .client-dot {
+  background: var(--green);
+}
+.client[data-detected='true'] .client-detected {
+  color: var(--green);
+}
+.client[data-detected='false'] .client-dot {
+  background: var(--danger);
+}
+.client[data-detected='false'] .client-detected {
+  color: var(--danger);
 }
 .client-status {
   min-height: 22px;
@@ -398,6 +430,19 @@ summary {
 }
 .client-status.pending {
   color: var(--muted) !important;
+}
+.client-status.error {
+  color: var(--danger) !important;
+}
+.client-actions {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.client-actions .disconnect:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 .note {
   font-size: 13px;

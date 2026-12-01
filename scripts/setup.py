@@ -94,6 +94,7 @@ def main() -> int:
     installed = subprocess.run(
         [
             str(python),
+            "-I",
             "-m",
             "pip",
             "install",

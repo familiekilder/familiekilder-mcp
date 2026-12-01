@@ -114,10 +114,38 @@ class DiscoveryTextTests(unittest.TestCase):
         self.assertIn("](docs/oppskrifter.md)", readme)
         page = quoted_prompts(PROMPTS.read_text(encoding="utf-8"))
         prompts = quoted_prompts(readme)
-        self.assertGreaterEqual(len(prompts), 2)
+        self.assertGreaterEqual(len(prompts), 1)
         for prompt in prompts:
             with self.subTest(prompt=prompt[:40]):
                 self.assertIn(prompt, page)
+
+    def test_install_commands_match_across_readme_guide_and_setup_page(self):
+        page_html = SETUP_PAGE_HTML.read_text(encoding="utf-8")
+        unix_match = re.search(
+            r'<pre id="install-command-unix"[^>]*>(.*?)</pre>', page_html, re.DOTALL
+        )
+        win_match = re.search(
+            r'<pre id="install-command-windows"[^>]*>(.*?)</pre>', page_html, re.DOTALL
+        )
+        self.assertIsNotNone(unix_match, "install-command-unix missing from pages/oppsett/index.html")
+        self.assertIsNotNone(
+            win_match, "install-command-windows missing from pages/oppsett/index.html"
+        )
+        unix_cmd = html.unescape(unix_match.group(1)).strip()
+        win_cmd = html.unescape(win_match.group(1)).strip()
+        self.assertEqual(
+            unix_cmd,
+            's=$(curl -fsSL https://familiekilder.github.io/familiekilder-mcp/install.sh) && sh -c "$s"',
+        )
+        self.assertEqual(
+            win_cmd,
+            "irm https://familiekilder.github.io/familiekilder-mcp/install.ps1 | iex",
+        )
+        for path in (README, GUIDE):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path=path.relative_to(PROJECT).as_posix()):
+                self.assertIn(unix_cmd, text)
+                self.assertIn(win_cmd, text)
 
     def test_prompt_page_names_only_tools_the_server_offers(self):
         named = set(TOOL_NAME.findall(PROMPTS.read_text(encoding="utf-8")))

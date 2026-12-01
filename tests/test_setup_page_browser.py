@@ -276,18 +276,73 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                 )
                 self.assertEqual(self._hoopit_status(pages_page), "Token lagret")
 
-                # Step 2 registers with detected AI apps automatically; Codex is added via button.
+                # Step 2 shows detected AI apps without auto-installing; connect and remove are explicit.
                 (self.home / ".claude").mkdir(exist_ok=True)
                 pages_page.click('button.step[data-step="2"]')
                 pages_page.wait_for("!document.getElementById('step-2').hidden")
                 pages_page.wait_for(
-                    "document.getElementById('claude-code-status').textContent.trim() === 'Koblingen er lagt til.'"
+                    "document.querySelector('[data-client-card=\"claude-code\"]').dataset.detected === 'true'"
+                    " && document.getElementById('claude-code-detected-label').textContent.trim() === 'Funnet'"
+                    " && document.getElementById('claude-code-status').textContent.trim() === 'Ikke koblet til ennå.'"
+                )
+                # Detected app is NOT registered automatically; undetected apps show red dot and no action button.
+                self.assertFalse((self.home / ".claude.json").exists())
+                self.assertFalse((self.home / "Library").exists())
+                self.assertEqual(
+                    pages_page.evaluate(
+                        "document.querySelector('[data-client-card=\"codex\"]').dataset.detected"
+                    ),
+                    "false",
+                )
+                self.assertEqual(
+                    pages_page.evaluate(
+                        "document.getElementById('codex-detected-label').textContent.trim()"
+                    ),
+                    "Ikke funnet",
+                )
+                self.assertTrue(
+                    pages_page.evaluate("document.querySelector('button.connect[data-client=\"codex\"]').hidden")
+                )
+                self.assertTrue(
+                    pages_page.evaluate(
+                        "document.querySelector('button.disconnect[data-client-remove=\"codex\"]').hidden"
+                    )
+                )
+
+                # Explicit connect on detected Claude Code writes ~/.claude.json and reveals "Fjern kobling".
+                pages_page.click('button.connect[data-client="claude-code"]')
+                pages_page.wait_for(
+                    "document.getElementById('claude-code-status').textContent.trim() === 'Koblet til.'"
+                    " && !document.querySelector('button.disconnect[data-client-remove=\"claude-code\"]').hidden"
                 )
                 self.assertTrue((self.home / ".claude.json").is_file())
-                self.assertFalse((self.home / "Library").exists())
+                self.assertIn(
+                    "familiekilder-mcp",
+                    json.loads((self.home / ".claude.json").read_text(encoding="utf-8"))["mcpServers"],
+                )
+
+                # Explicit remove from the remote wizard uninstalls familiekilder-mcp from ~/.claude.json.
+                pages_page.click('button.disconnect[data-client-remove="claude-code"]')
+                pages_page.wait_for(
+                    "document.getElementById('claude-code-status').textContent.trim() === 'Ikke koblet til ennå.'"
+                    " && document.querySelector('button.disconnect[data-client-remove=\"claude-code\"]').hidden"
+                    " && !document.querySelector('button.connect[data-client=\"claude-code\"]').hidden"
+                )
+                self.assertNotIn(
+                    "familiekilder-mcp",
+                    json.loads((self.home / ".claude.json").read_text(encoding="utf-8")).get("mcpServers", {}),
+                )
+
+                # When Codex appears on disk, polling turns its indicator green and enables "Koble til".
+                (self.home / ".codex").mkdir(exist_ok=True)
+                pages_page.wait_for(
+                    "document.querySelector('[data-client-card=\"codex\"]').dataset.detected === 'true'"
+                    " && !document.querySelector('button.connect[data-client=\"codex\"]').hidden"
+                )
                 pages_page.click('button.connect[data-client="codex"]')
                 pages_page.wait_for(
-                    "document.getElementById('codex-status').textContent.trim() === 'Koblingen er lagt til.'"
+                    "document.getElementById('codex-status').textContent.trim() === 'Koblet til.'"
+                    " && !document.querySelector('button.disconnect[data-client-remove=\"codex\"]').hidden"
                 )
                 self.assertTrue((self.home / ".codex" / "config.toml").is_file())
 
@@ -318,27 +373,44 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                 self.assertEqual(pages_page.target_id, pages_target_id)
                 visible_help = pages_page.evaluate(
                     """(() => {
-                      const msg = document.getElementById('agent-message');
+                      const installUnix = document.getElementById('install-command-unix');
+                      const installWin = document.getElementById('install-command-windows');
                       const link = document.getElementById('direct-link');
                       const isVisible = (el) => {
                         if (!el || el.hidden) return false;
                         const rect = el.getBoundingClientRect();
                         return rect.width > 0 && rect.height > 0;
                       };
+                      const activeInstall = isVisible(installWin) ? installWin : installUnix;
                       return {
-                        msgVisible: isVisible(msg),
-                        msgText: msg ? msg.textContent : '',
+                        installVisible: isVisible(activeInstall),
+                        installText: activeInstall ? activeInstall.textContent.trim() : '',
                         linkVisible: isVisible(link),
                         linkHref: link ? link.href : '',
                         linkText: link ? link.textContent.trim() : '',
                       };
                     })()"""
                 )
-                self.assertTrue(visible_help["msgVisible"])
-                self.assertIn("setup --no-open", visible_help["msgText"])
+                self.assertTrue(visible_help["installVisible"])
+                self.assertIn("familiekilder.github.io/familiekilder-mcp/install.", visible_help["installText"])
                 self.assertTrue(visible_help["linkVisible"])
                 self.assertEqual(visible_help["linkHref"], f"{local_origin}/")
                 self.assertEqual(visible_help["linkText"], "Åpne veiviseren direkte")
+
+                # Expanding the secondary AI-agent section reveals the reopen prompt.
+                pages_page.click("#agent-details summary")
+                agent_help = pages_page.evaluate(
+                    """(() => {
+                      const msg = document.getElementById('agent-message');
+                      const rect = msg ? msg.getBoundingClientRect() : null;
+                      return {
+                        visible: Boolean(rect && rect.width > 0 && rect.height > 0),
+                        text: msg ? msg.textContent : '',
+                      };
+                    })()"""
+                )
+                self.assertTrue(agent_help["visible"])
+                self.assertIn("setup --no-open", agent_help["text"])
 
                 # Step 4: start the same installation again with --no-open; nothing opened.
                 previous_browser_opens = len(
@@ -401,7 +473,12 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                     pages_page.evaluate(
                         "document.getElementById('codex-status').textContent.trim()"
                     ),
-                    "Koblingen er lagt til.",
+                    "Koblet til.",
+                )
+                self.assertFalse(
+                    pages_page.evaluate(
+                        "document.querySelector('button.disconnect[data-client-remove=\"codex\"]').hidden"
+                    )
                 )
 
                 # Reloading while permission is granted and wizard is running auto-connects with 0 clicks.

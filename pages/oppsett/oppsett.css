@@ -169,6 +169,74 @@
   color: var(--green);
 }
 
+.platform-tabs {
+  display: inline-flex;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--code-bg);
+}
+
+.platform-tab {
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.platform-tab:hover {
+  color: var(--ink);
+}
+
+.platform-tab.active {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.platform-label {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+#install-section[data-tabs='ready'] .platform-label {
+  display: none;
+}
+
+.install-links {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.secondary-details {
+  padding: 18px 26px;
+}
+
+.secondary-details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.secondary-details .details-body {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.secondary-details .details-body h2 {
+  margin-top: 0;
+}
+
 @media (max-width: 640px) {
   .connect-content {
     padding: 28px 0 40px;

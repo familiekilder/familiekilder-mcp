@@ -31,13 +31,14 @@ PACKAGE_SETUP_DIR = Path(setup_page.__file__).parent / "data/setup"
 
 LOCAL_ORIGIN = f"http://127.0.0.1:{SETUP_PORT}"
 LOCAL_URL = f"{LOCAL_ORIGIN}/"
-ALLOWED_TEXT_EXTENSIONS = {".html", ".css", ".js"}
+ALLOWED_TEXT_EXTENSIONS = {".html", ".css", ".js", ".sh", ".ps1"}
 ALLOWED_EXTERNAL_LINKS = {
     LOCAL_URL,
     "https://brave.com/download/",
     "https://www.google.com/chrome/",
     "https://www.microsoft.com/edge",
     "https://id.hoopit.io/security/access-tokens/",
+    "https://github.com/familiekilder/familiekilder-mcp/blob/main/docs/kom-i-gang.md",
 }
 
 
@@ -133,6 +134,8 @@ class SetupPageStaticTests(unittest.TestCase):
             [path.relative_to(PAGES_DIR).as_posix() for path in files],
             [
                 "index.html",
+                "install.ps1",
+                "install.sh",
                 "oppsett/index.html",
                 "oppsett/oppsett.css",
                 "oppsett/oppsett.js",
@@ -259,6 +262,21 @@ class SetupPageStaticTests(unittest.TestCase):
         self.assertIn("JavaScript", noscript_text)
         self.assertIn("direkte", noscript_text)
 
+        self.assertEqual(
+            inspector.text_by_id["install-command-unix"].strip(),
+            's=$(curl -fsSL https://familiekilder.github.io/familiekilder-mcp/install.sh) && sh -c "$s"',
+        )
+        self.assertEqual(
+            inspector.text_by_id["install-command-windows"].strip(),
+            "irm https://familiekilder.github.io/familiekilder-mcp/install.ps1 | iex",
+        )
+        self.assertEqual(inspector.links_by_id["install-sh-link"].get("href"), "../install.sh")
+        self.assertEqual(inspector.links_by_id["install-ps1-link"].get("href"), "../install.ps1")
+        self.assertEqual(
+            inspector.links_by_id["manual-install-link"].get("href"),
+            "https://github.com/familiekilder/familiekilder-mcp/blob/main/docs/kom-i-gang.md",
+        )
+
         message = inspector.text_by_id["agent-message"]
         self.assertNotIn("`", message)
         lines = message.splitlines()
@@ -299,13 +317,15 @@ const jsPath = process.argv[3];
 const htmlSource = fs.readFileSync(htmlPath, 'utf8');
 const jsSource = fs.readFileSync(jsPath, 'utf8');
 
-function extractAgentMessage(html) {
-  const match = html.match(/<pre id="agent-message"[^>]*>([\s\S]*?)<\/pre>/);
-  assert.ok(match, 'agent-message pre block not found in HTML');
+function extractPreText(html, id) {
+  const match = html.match(new RegExp(`<pre id="${id}"[^>]*>([\\s\\S]*?)<\\/pre>`));
+  assert.ok(match, `${id} pre block not found in HTML`);
   return match[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 }
 
-const AGENT_MESSAGE = extractAgentMessage(htmlSource);
+const AGENT_MESSAGE = extractPreText(htmlSource, 'agent-message');
+const INSTALL_COMMAND_UNIX = extractPreText(htmlSource, 'install-command-unix');
+const INSTALL_COMMAND_WINDOWS = extractPreText(htmlSource, 'install-command-windows');
 
 function createFakeElement(id, initial = {}) {
   const listeners = new Map();
@@ -331,6 +351,21 @@ function createFakeElement(id, initial = {}) {
       if (set) {
         for (const fn of Array.from(set)) fn({ target: this });
       }
+    },
+    dispatchKeydown(key) {
+      let prevented = false;
+      const set = listeners.get('keydown');
+      if (set) {
+        const event = {
+          key,
+          target: this,
+          preventDefault() {
+            prevented = true;
+          },
+        };
+        for (const fn of Array.from(set)) fn(event);
+      }
+      return prevented;
     },
     setAttribute(name, value) {
       attributes.set(name, String(value));
@@ -440,6 +475,16 @@ function createHarness(options = {}) {
     }),
     'check-button': createFakeElement('check-button', { textContent: 'Koble til oppsettet' }),
     'other-address-note': createFakeElement('other-address-note', { hidden: true }),
+    'install-section': createFakeElement('install-section'),
+    'platform-tabs': createFakeElement('platform-tabs', { hidden: true }),
+    'platform-unix': createFakeElement('platform-unix', { className: 'platform-tab active' }),
+    'platform-windows': createFakeElement('platform-windows', { className: 'platform-tab' }),
+    'install-panel-unix': createFakeElement('install-panel-unix', { hidden: false }),
+    'install-panel-windows': createFakeElement('install-panel-windows', { hidden: false }),
+    'install-command-unix': createFakeElement('install-command-unix', { textContent: INSTALL_COMMAND_UNIX }),
+    'install-command-windows': createFakeElement('install-command-windows', { textContent: INSTALL_COMMAND_WINDOWS }),
+    'copy-install': createFakeElement('copy-install', { hidden: true }),
+    'copy-install-feedback': createFakeElement('copy-install-feedback', { hidden: true }),
     'agent-message': createFakeElement('agent-message', { textContent: AGENT_MESSAGE }),
     'copy-message': createFakeElement('copy-message', { hidden: true }),
     'copy-feedback': createFakeElement('copy-feedback', { hidden: true }),
@@ -594,6 +639,7 @@ function createHarness(options = {}) {
   }
 
   const navigator = {};
+  if (options.platform !== undefined) navigator.platform = options.platform;
   if (permissionsObj !== undefined) navigator.permissions = permissionsObj;
   if (clipboardObj !== undefined) navigator.clipboard = clipboardObj;
 
@@ -1208,6 +1254,75 @@ async function testClipboardSuccessAndFailure() {
   assert.equal(hMissing.selection.ranges[0].node.id, 'agent-message');
 }
 
+async function testInstallPlatformTabsAndCopy() {
+  // Non-Windows default selects macOS / Linux and copies install.sh command.
+  const hUnix = createHarness({
+    platform: 'MacIntel',
+    permissions: () => Promise.resolve(createFakePermissionStatus('prompt')),
+    clipboard: () => Promise.resolve(),
+  });
+  assert.equal(hUnix.elements['platform-tabs'].hidden, false);
+  assert.equal(hUnix.elements['copy-install'].hidden, false);
+  assert.equal(hUnix.elements['install-panel-unix'].hidden, false);
+  assert.equal(hUnix.elements['install-panel-windows'].hidden, true);
+  assert.equal(hUnix.elements['platform-unix'].getAttribute('aria-selected'), 'true');
+  assert.equal(hUnix.elements['platform-windows'].getAttribute('aria-selected'), 'false');
+  assert.equal(hUnix.elements['platform-unix'].getAttribute('tabindex'), '0');
+  assert.equal(hUnix.elements['platform-windows'].getAttribute('tabindex'), '-1');
+
+  // Keyboard navigation follows the WAI-ARIA tabs pattern (ArrowRight, Home, End).
+  assert.equal(hUnix.elements['platform-unix'].dispatchKeydown('ArrowRight'), true);
+  assert.equal(hUnix.elements['platform-windows'].getAttribute('aria-selected'), 'true');
+  assert.equal(hUnix.elements['platform-windows'].getAttribute('tabindex'), '0');
+  assert.equal(hUnix.elements['platform-unix'].getAttribute('tabindex'), '-1');
+  assert.equal(hUnix.document.activeElement, hUnix.elements['platform-windows']);
+
+  assert.equal(hUnix.elements['platform-windows'].dispatchKeydown('Home'), true);
+  assert.equal(hUnix.elements['platform-unix'].getAttribute('aria-selected'), 'true');
+  assert.equal(hUnix.document.activeElement, hUnix.elements['platform-unix']);
+
+  assert.equal(hUnix.elements['platform-unix'].dispatchKeydown('End'), true);
+  assert.equal(hUnix.elements['platform-windows'].getAttribute('aria-selected'), 'true');
+  assert.equal(hUnix.document.activeElement, hUnix.elements['platform-windows']);
+
+  hUnix.elements['platform-unix'].click();
+
+  hUnix.elements['copy-install'].click();
+  await flushMicrotasks();
+  assert.equal(hUnix.clipboardWrites[0], INSTALL_COMMAND_UNIX);
+  assert.equal(hUnix.elements['copy-install-feedback'].hidden, false);
+  assert.equal(hUnix.elements['copy-install-feedback'].textContent, 'Kommandoen er kopiert.');
+
+  // Switching to Windows hides Unix panel, clears feedback, and copies install.ps1 command.
+  hUnix.elements['platform-windows'].click();
+  assert.equal(hUnix.elements['install-panel-unix'].hidden, true);
+  assert.equal(hUnix.elements['install-panel-windows'].hidden, false);
+  assert.equal(hUnix.elements['copy-install-feedback'].hidden, true);
+  assert.equal(hUnix.elements['platform-windows'].getAttribute('aria-selected'), 'true');
+
+  hUnix.elements['copy-install'].click();
+  await flushMicrotasks();
+  assert.equal(hUnix.clipboardWrites[1], INSTALL_COMMAND_WINDOWS);
+  assert.equal(hUnix.elements['copy-install-feedback'].hidden, false);
+
+  // Windows platform auto-selects Windows tab and falls back to selection on clipboard error.
+  const hWin = createHarness({
+    platform: 'Win32',
+    permissions: () => Promise.resolve(createFakePermissionStatus('prompt')),
+    clipboard: () => Promise.reject(new Error('NotAllowedError')),
+  });
+  assert.equal(hWin.elements['install-panel-unix'].hidden, true);
+  assert.equal(hWin.elements['install-panel-windows'].hidden, false);
+  hWin.elements['copy-install'].click();
+  await flushMicrotasks();
+  assert.equal(hWin.selection.ranges.length, 1);
+  assert.equal(hWin.selection.ranges[0].node.id, 'install-command-windows');
+  assert.equal(
+    hWin.elements['copy-install-feedback'].textContent,
+    'Kommandoen er merket. Kopier den med Ctrl+C eller Cmd+C.',
+  );
+}
+
 async function main() {
   const cases = [
     testIdleClickAndFullHandshake,
@@ -1222,6 +1337,7 @@ async function main() {
     testTwoQuickClicks,
     testDisconnectExpiredRefreshAndCloseLifecycle,
     testClipboardSuccessAndFailure,
+    testInstallPlatformTabsAndCopy,
   ];
   for (const testCase of cases) {
     await testCase();
@@ -1256,7 +1372,7 @@ class SetupPageStateMachineTests(unittest.TestCase):
             0,
             f"Node state-machine harness failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}",
         )
-        self.assertIn("ok 12", result.stdout)
+        self.assertIn("ok 13", result.stdout)
 
 
 if __name__ == "__main__":

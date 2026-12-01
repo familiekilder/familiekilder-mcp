@@ -35,6 +35,34 @@ Linux](prove-pa-windows-og-linux.md). Der står hva du trenger, hva du skal se
 i hvert steg, hva hver maskinell prøve dekker, og hva du limer inn i en sak
 hvis noe går galt. Si gjerne fra under **Issues**, også når det virker.
 
+### Rask installasjon
+
+Kjør kommandoen i terminalen i mappen der du vil ha `familiekilder-mcp`. Skriptet
+kontrollerer at Python 3.11 eller nyere finnes, laster ned kildekoden til
+`./familiekilder-mcp`, setter opp `.private/venv` og åpner oppsettssiden i
+nettleseren. Kjører du den samme kommandoen igjen fra samme mappe senere,
+spør den om den skal starte veiviseren fra mappen som finnes. Svarer du `j`,
+starter den uten å laste ned på nytt. Svar `j` bare hvis du installerte mappen
+selv: skriptet kjører da koden i den. Uten terminal sier du ja med
+`FAMILIEKILDER_REUSE_EXISTING=1`.
+
+**macOS og Linux:**
+
+```sh
+s=$(curl -fsSL https://familiekilder.github.io/familiekilder-mcp/install.sh) && sh -c "$s"
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://familiekilder.github.io/familiekilder-mcp/install.ps1 | iex
+```
+
+Vil du lese skriptet først, finner du det på
+[`install.sh`](https://familiekilder.github.io/familiekilder-mcp/install.sh) og
+[`install.ps1`](https://familiekilder.github.io/familiekilder-mcp/install.ps1).
+Foretrekker du å laste ned og installere selv, følg stegene under.
+
 ### Last ned og installer
 
 Last ned kildekoden fra reposiden (**Code → Download ZIP**) og pakk den ut.
@@ -205,12 +233,13 @@ bare på din egen maskin, og bunnteksten viser hvilken datamappe som er åpen
 
    Veiviseren kontrollerer tokenet hos Hoopit og sier fra om det er utløpt
    eller mangler en tilgang. Se [Hoopit](hoopit-ingestion.md).
-3. Åpne steg 2. Veiviseren legger familiekilder-mcp inn i Claude Desktop,
-   Claude Code og lokal ChatGPT / Codex når den finner dem på maskinen, uten å
-   spørre. En app regnes som funnet når mappen eller filen den lager ved første
-   start, finnes. Veiviseren endrer bare oppføringen for familiekilder-mcp og
-   beholder øvrige klientinnstillinger. Har du ikke startet en av appene ennå,
-   kan du velge «Legg til likevel».
+3. Åpne steg 2. Veiviseren viser hvilke av Claude Desktop, Claude Code og lokal
+   ChatGPT / Codex som er funnet på maskinen (grønn prikk for funnet, rød prikk
+   for ikke funnet). En app regnes som funnet når mappen eller filen den lager
+   ved første start, finnes. På appene som er funnet, kan du velge «Koble til»
+   for å legge inn familiekilder-mcp, eller «Fjern kobling» for å fjerne den
+   igjen. Veiviseren endrer bare oppføringen for familiekilder-mcp og beholder
+   øvrige klientinnstillinger.
 4. Test MCP-forbindelsen og start AI-klienten på nytt. Testen henter ingen
    beskjeder; den kontrollerer den lokale serveren og leseverktøyene. I
    ChatGPT-appen velger du **Codex** og **This computer**.
@@ -245,9 +274,10 @@ vanlig ChatGPT-nettchat får tilgang til serveren.
 
 Oppsettssiden `https://familiekilder.github.io/familiekilder-mcp/oppsett/` er
 fast og virker også etter at den lokale veiviseren er lukket. Hvis veiviseren
-har stoppet, eller du vil legge til flere tjenester senere, starter du den
-igjen fra det eksisterende miljøet uten å kjøre `scripts/setup.py` eller `pip`
-på nytt.
+har stoppet, eller du vil legge til flere tjenester senere, kan du kjøre den
+samme installasjonskommandoen fra mappen der `familiekilder-mcp/` ligger og
+svare `j` (den starter bare det eksisterende miljøet uten å laste ned eller
+kjøre `pip` på nytt), eller starte veiviseren direkte fra miljøet under.
 
 ### Med kodeagent
 

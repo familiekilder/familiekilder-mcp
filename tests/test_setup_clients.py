@@ -19,6 +19,7 @@ from familiekilder.setup_clients import (
     install_client,
     install_clients,
     server_entry,
+    uninstall_client,
 )
 
 
@@ -209,10 +210,176 @@ class ClientRegistrationTests(unittest.TestCase):
         path.parent.mkdir()
         target = self.home / "outside.toml"
         target.write_text('model = "fictional"\n', encoding="utf-8")
-        path.symlink_to(target)
+        try:
+            path.symlink_to(target)
+        except (NotImplementedError, OSError):
+            self.skipTest("symbolske lenker støttes ikke")
         with self.assertRaises(ClientSetupError):
             install_client("codex", self.root, self.home)
+        with self.assertRaises(ClientSetupError):
+            uninstall_client("codex", self.home)
         self.assertEqual(target.read_text(encoding="utf-8"), 'model = "fictional"\n')
+
+    def test_windows_junction_reparse_point_parent_is_rejected(self):
+        path = config_path("codex", self.home)
+        path.parent.mkdir()
+        path.write_text('model = "fictional"\n', encoding="utf-8")
+        real_lstat = Path.lstat
+        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+        class FakeStat:
+            def __init__(self, wrapped):
+                self._wrapped = wrapped
+                self.st_file_attributes = reparse_flag
+
+            def __getattr__(self, name):
+                return getattr(self._wrapped, name)
+
+        def fake_lstat(candidate: Path):
+            result = real_lstat(candidate)
+            if candidate == path.parent:
+                return FakeStat(result)
+            return result
+
+        with unittest.mock.patch.object(Path, "lstat", fake_lstat):
+            with self.assertRaises(ClientSetupError):
+                install_client("codex", self.root, self.home)
+            with self.assertRaises(ClientSetupError):
+                uninstall_client("codex", self.home)
+        self.assertEqual(path.read_text(encoding="utf-8"), 'model = "fictional"\n')
+
+    def test_disabled_entry_reports_present_and_can_be_uninstalled(self):
+        codex_path = config_path("codex", self.home)
+        codex_path.parent.mkdir()
+        codex_path.write_text(
+            '[mcp_servers.familiekilder-mcp]\ncommand = "python"\nargs = []\nenabled = false\n',
+            encoding="utf-8",
+        )
+        state = client_state("codex", self.root, self.home)
+        self.assertEqual(
+            (state["detected"], state["present"], state["registered"], state["configured"]),
+            (True, True, False, False),
+        )
+        uninstall_client("codex", self.home)
+        after = client_state("codex", self.root, self.home)
+        self.assertEqual(
+            (after["detected"], after["present"], after["registered"], after["configured"]),
+            (True, False, False, False),
+        )
+
+        claude_path = config_path("claude", self.home)
+        claude_path.parent.mkdir(parents=True)
+        claude_path.write_text(
+            json.dumps({"mcpServers": {"familiekilder-mcp": {"command": "python", "disabled": True}}}),
+            encoding="utf-8",
+        )
+        claude_state = client_state("claude", self.root, self.home)
+        self.assertEqual(
+            (claude_state["present"], claude_state["registered"], claude_state["configured"]),
+            (True, False, False),
+        )
+        uninstall_client("claude", self.home)
+        self.assertFalse(client_state("claude", self.root, self.home)["present"])
+
+    def test_uninstall_claude_and_claude_code_preserves_other_servers_and_settings(self):
+        for client in ("claude", "claude-code"):
+            with self.subTest(client=client):
+                path = config_path(client, self.home)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                original = {
+                    "mcpServers": {"other": {"command": "fictional", "args": []}},
+                    "preferences": {"theme": "dark"},
+                }
+                path.write_text(json.dumps(original), encoding="utf-8")
+                install_client(client, self.root, self.home)
+                self.assertTrue(client_state(client, self.root, self.home)["configured"])
+
+                uninstall_client(client, self.home)
+                result = json.loads(path.read_text(encoding="utf-8"))
+                self.assertNotIn("familiekilder-mcp", result["mcpServers"])
+                self.assertEqual(result["mcpServers"]["other"], original["mcpServers"]["other"])
+                self.assertEqual(result["preferences"], original["preferences"])
+                state = client_state(client, self.root, self.home)
+                self.assertEqual((state["detected"], state["registered"], state["configured"]), (True, False, False))
+
+    def test_uninstall_codex_preserves_comments_and_cleans_empty_table(self):
+        path = config_path("codex", self.home)
+        path.parent.mkdir()
+        path.write_text(
+            '# Keep this comment\nmodel = "fictional"\n[mcp_servers.other]\ncommand = "other"\n',
+            encoding="utf-8",
+        )
+        install_client("codex", self.root, self.home)
+        self.assertTrue(client_state("codex", self.root, self.home)["configured"])
+
+        uninstall_client("codex", self.home)
+        text = path.read_text(encoding="utf-8")
+        document = tomlkit.parse(text)
+        self.assertIn("# Keep this comment", text)
+        self.assertEqual(document["model"], "fictional")
+        self.assertEqual(document["mcp_servers"]["other"]["command"], "other")
+        self.assertNotIn("familiekilder-mcp", document["mcp_servers"])
+        self.assertFalse(client_state("codex", self.root, self.home)["registered"])
+
+        # Removing the last MCP server also removes the empty [mcp_servers] table.
+        path.write_text('# Only comment\nmodel = "fictional"\n', encoding="utf-8")
+        install_client("codex", self.root, self.home)
+        uninstall_client("codex", self.home)
+        text = path.read_text(encoding="utf-8")
+        document = tomlkit.parse(text)
+        self.assertIn("# Only comment", text)
+        self.assertEqual(document["model"], "fictional")
+        self.assertNotIn("mcp_servers", document)
+
+    def test_uninstall_when_missing_or_absent_does_not_create_or_rewrite_file(self):
+        for client in ("claude", "claude-code", "codex"):
+            with self.subTest(missing=client):
+                uninstall_client(client, self.home)
+                self.assertFalse(config_path(client, self.home).exists())
+        self.assertEqual(list(self.home.iterdir()), [])
+
+        path = config_path("claude-code", self.home)
+        raw = '{"numStartups": 3, "mcpServers": {"other": {"command": "fictional"}}}'
+        path.write_text(raw, encoding="utf-8")
+        uninstall_client("claude-code", self.home)
+        self.assertEqual(path.read_text(encoding="utf-8"), raw)
+
+    def test_uninstall_removes_registration_pointing_to_another_root(self):
+        other_root = self.home / "other-profile"
+        install_client("codex", other_root, self.home)
+        state = client_state("codex", self.root, self.home)
+        self.assertEqual((state["registered"], state["configured"]), (True, False))
+
+        uninstall_client("codex", self.home)
+        state = client_state("codex", self.root, self.home)
+        self.assertEqual((state["registered"], state["configured"]), (False, False))
+
+    def test_uninstall_rejects_malformed_config_and_retries_concurrent_rewrite(self):
+        path = config_path("claude-code", self.home)
+        path.write_text('{"broken":', encoding="utf-8")
+        with self.assertRaises(ClientSetupError):
+            uninstall_client("claude-code", self.home)
+        self.assertEqual(path.read_text(encoding="utf-8"), '{"broken":')
+
+        path.write_text('{"numStartups": 1}', encoding="utf-8")
+        install_client("claude-code", self.root, self.home)
+        real_read = setup_clients._read
+        rewritten = []
+
+        def read(target, home):
+            if not rewritten and any(target.parent.glob(".mcp-setup-*")):
+                rewritten.append(True)
+                data = json.loads(real_read(target, home))
+                data["numStartups"] = 2
+                target.write_text(json.dumps(data), encoding="utf-8")
+            return real_read(target, home)
+
+        with unittest.mock.patch.object(setup_clients, "_read", read):
+            uninstall_client("claude-code", self.home)
+        self.assertEqual(rewritten, [True])
+        result = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(result["numStartups"], 2)
+        self.assertNotIn("familiekilder-mcp", result["mcpServers"])
 
 
 if __name__ == "__main__":

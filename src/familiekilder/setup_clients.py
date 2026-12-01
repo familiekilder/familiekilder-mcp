@@ -82,14 +82,32 @@ def detected(client: str, home: Path, platform: str | None = None) -> bool:
     raise ClientSetupError("Ukjent AI-app.")
 
 
-def _read(path: Path, home: Path) -> str:
+def _is_link_or_reparse(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if callable(is_junction) and is_junction():
+        return True
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    return bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def _check_path_boundary(path: Path, home: Path) -> None:
     if not path.is_relative_to(home):
         raise ClientSetupError("Konfigurasjonen må ligge i hjemmemappen.")
     for parent in (path, *path.parents):
-        if parent.is_symlink():
+        if _is_link_or_reparse(parent):
             raise ClientSetupError("Konfigurasjonsstien inneholder en symbolsk lenke.")
         if parent == home:
             break
+
+
+def _read(path: Path, home: Path) -> str:
+    _check_path_boundary(path, home)
     try:
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except FileNotFoundError:
@@ -98,8 +116,16 @@ def _read(path: Path, home: Path) -> str:
         metadata = os.fstat(descriptor)
         # Windows has no owner ID or group bits here; its profile folder is private.
         posix = hasattr(os, "geteuid")
-        if (not stat.S_ISREG(metadata.st_mode) or metadata.st_size > _MAX_CONFIG_BYTES
-                or (posix and (metadata.st_uid != os.geteuid() or metadata.st_mode & 0o022))):
+        reparse = bool(
+            getattr(metadata, "st_file_attributes", 0)
+            & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        )
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or reparse
+            or metadata.st_size > _MAX_CONFIG_BYTES
+            or (posix and (metadata.st_uid != os.geteuid() or metadata.st_mode & 0o022))
+        ):
             raise ClientSetupError("Konfigurasjonsfilen har utrygg type, eier eller tilgang.")
         with os.fdopen(descriptor, "r", encoding="utf-8") as stream:
             descriptor = -1
@@ -122,27 +148,41 @@ def _document(client: str, content: str):
 def client_state(client: str, root: Path, home: Path) -> dict:
     """Whether the client starts this installation with this data root.
 
-    ``registered`` is true for an active familiekilder-mcp entry, even one that
-    starts another installation or data root; ``configured`` only for this one.
+    ``present`` is true whenever a familiekilder-mcp entry exists in the table
+    (including disabled entries). ``registered`` is true only for an active
+    entry, even one that starts another installation or data root;
+    ``configured`` only for this one.
     """
 
     try:
         document = _document(client, _read(config_path(client, home), home))
         table = document.get("mcpServers" if client in _JSON_CLIENTS else "mcp_servers", {})
+        if not isinstance(table, dict):
+            raise TypeError
+        present = NAME in table
         entry = table.get(NAME, {})
+        if not isinstance(entry, dict):
+            raise TypeError
         expected = server_entry(root)
         active = entry.get("enabled", True) is not False and entry.get("disabled", False) is not True
-        registered = NAME in table and active
+        registered = present and active
         return {
             "id": client,
             "configured": registered and all(entry.get(k) == v for k, v in expected.items()),
             "registered": registered,
+            "present": present,
             "detected": detected(client, home),
             "error": False,
         }
     except (ClientSetupError, OSError, ValueError, AttributeError, TypeError):
-        return {"id": client, "configured": False, "registered": False,
-                "detected": _safe_detected(client, home), "error": True}
+        return {
+            "id": client,
+            "configured": False,
+            "registered": False,
+            "present": False,
+            "detected": _safe_detected(client, home),
+            "error": True,
+        }
 
 
 def _safe_detected(client: str, home: Path) -> bool:
@@ -166,44 +206,22 @@ def install_clients(root: Path, home: Path) -> dict[str, str]:
     for client in CLIENT_NAMES:
         if not _safe_detected(client, home) or client_state(client, root, home)["configured"]:
             continue
-        for attempt in range(_ATTEMPTS):
-            try:
-                install_client(client, root, home)
-                break
-            except _ChangedMeanwhile as error:
-                if attempt == _ATTEMPTS - 1:
-                    errors[client] = str(error)
-            except (ClientSetupError, OSError) as error:
-                errors[client] = str(error) if isinstance(error, ClientSetupError) else "Filen kunne ikke skrives."
-                break
+        try:
+            install_client(client, root, home)
+        except (ClientSetupError, OSError) as error:
+            errors[client] = (
+                str(error) if isinstance(error, ClientSetupError) else "Filen kunne ikke skrives."
+            )
     return errors
 
 
-def install_client(client: str, root: Path, home: Path) -> None:
-    path = config_path(client, home)
-    before = _read(path, home)
-    document = _document(client, before)
-    key = "mcpServers" if client in _JSON_CLIENTS else "mcp_servers"
-    table = document.setdefault(key, {})
-    if not isinstance(table, dict):
-        raise ClientSetupError("Listen over MCP-servere er ugyldig. Filen er ikke endret.")
-    entry = table.setdefault(NAME, {})
-    if not isinstance(entry, dict):
-        raise ClientSetupError("Den eksisterende koblingen er ugyldig. Filen er ikke endret.")
-    for field in ("url", "type", "bearer_token_env_var", "http_headers", "env_http_headers", "oauth", "auth"):
-        entry.pop(field, None)
-    entry.update(server_entry(root))
-    if client == "codex":
-        entry["enabled"] = True
-    else:
-        entry.pop("disabled", None)
-    if client == "claude-code":
-        # As «claude mcp add» writes it.
-        entry["type"] = "stdio"
+def _write_config(client: str, path: Path, home: Path, before: str, document) -> None:
     content = _serialize(client, document)
     # Validate before touching the existing file. No copies of unrelated secrets.
     _document(client, content)
+    _check_path_boundary(path, home)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _check_path_boundary(path, home)
     descriptor, temporary = tempfile.mkstemp(prefix=".mcp-setup-", dir=path.parent)
     try:
         if hasattr(os, "fchmod"):
@@ -221,6 +239,69 @@ def install_client(client: str, root: Path, home: Path) -> None:
         os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
+
+
+def _update_client(client: str, home: Path, mutate) -> None:
+    path = config_path(client, home)
+    for attempt in range(_ATTEMPTS):
+        before = _read(path, home)
+        document = _document(client, before)
+        if not mutate(before, document):
+            return
+        try:
+            _write_config(client, path, home, before, document)
+            return
+        except _ChangedMeanwhile:
+            if attempt == _ATTEMPTS - 1:
+                raise
+
+
+def install_client(client: str, root: Path, home: Path) -> None:
+    key = "mcpServers" if client in _JSON_CLIENTS else "mcp_servers"
+
+    def mutate(_before: str, document) -> bool:
+        table = document.setdefault(key, {})
+        if not isinstance(table, dict):
+            raise ClientSetupError("Listen over MCP-servere er ugyldig. Filen er ikke endret.")
+        entry = table.setdefault(NAME, {})
+        if not isinstance(entry, dict):
+            raise ClientSetupError("Den eksisterende koblingen er ugyldig. Filen er ikke endret.")
+        for field in ("url", "type", "bearer_token_env_var", "http_headers", "env_http_headers", "oauth", "auth"):
+            entry.pop(field, None)
+        entry.update(server_entry(root))
+        if client == "codex":
+            entry["enabled"] = True
+        else:
+            entry.pop("disabled", None)
+        if client == "claude-code":
+            # As «claude mcp add» writes it.
+            entry["type"] = "stdio"
+        return True
+
+    _update_client(client, home, mutate)
+
+
+def uninstall_client(client: str, home: Path) -> None:
+    """Remove familiekilder-mcp from a client's config without touching other settings."""
+
+    key = "mcpServers" if client in _JSON_CLIENTS else "mcp_servers"
+
+    def mutate(before: str, document) -> bool:
+        if not before:
+            return False
+        table = document.get(key)
+        if table is None:
+            return False
+        if not isinstance(table, dict):
+            raise ClientSetupError("Listen over MCP-servere er ugyldig. Filen er ikke endret.")
+        if NAME not in table:
+            return False
+        del table[NAME]
+        if client not in _JSON_CLIENTS and len(table) == 0:
+            del document[key]
+        return True
+
+    _update_client(client, home, mutate)
 
 
 def _serialize(client: str, document) -> str:

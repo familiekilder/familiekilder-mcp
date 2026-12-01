@@ -24,7 +24,13 @@ from .client_defaults import (
 from .connection_status import auth_module, connection_state, has_local_session
 from .session_move import moved_sources
 from .live_config import Config
-from .setup_clients import CLIENT_NAMES, check_connection, client_state, install_client, install_clients
+from .setup_clients import (
+    CLIENT_NAMES,
+    check_connection,
+    client_state,
+    install_client,
+    uninstall_client,
+)
 from .sources import REGISTRY
 
 
@@ -126,6 +132,7 @@ class SetupService:
             return {
                 "version": __version__, "data_root": self._display_root(),
                 "services": rows, "job": job, "tested": self.tested,
+                "capabilities": {"disconnect_client": True},
                 "clients": [client_state(client, self.root, self.home) for client in CLIENT_NAMES],
                 "browsers": self._browsers(),
                 "dependencies": {"browser": bool(installed_browsers()),
@@ -607,19 +614,23 @@ class SetupService:
                 return
             self.job.complete.set()
 
-    def connect_client(self, client: str | None = None):
-        """Register with one named client, or with every client found."""
+    def connect_client(self, client: str | None):
+        """Register familiekilder-mcp with one named client."""
 
         with self.lock:
             self._idle()
-            if client is not None:
-                if client not in CLIENT_NAMES:
-                    raise SetupError("Ukjent AI-app.")
-                install_client(client, self.root, self.home)
-                return
-            errors = install_clients(self.root, self.home)
-        if errors:
-            raise SetupError(" ".join(f"{CLIENT_NAMES[name]}: {text}" for name, text in errors.items()))
+            if not isinstance(client, str) or client not in CLIENT_NAMES:
+                raise SetupError("Ukjent AI-app.")
+            install_client(client, self.root, self.home)
+
+    def disconnect_client(self, client: str | None):
+        """Remove familiekilder-mcp from one named client."""
+
+        with self.lock:
+            self._idle()
+            if not isinstance(client, str) or client not in CLIENT_NAMES:
+                raise SetupError("Ukjent AI-app.")
+            uninstall_client(client, self.home)
 
     def set_enabled(self, source: str, enabled: bool):
         if not isinstance(source, str) or source not in REGISTRY or not isinstance(enabled, bool):

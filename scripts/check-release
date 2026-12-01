@@ -92,6 +92,8 @@ def check_artifacts(wheel: Path, sdist: Path, version: str) -> None:
             "README.md",
             "docs/kom-i-gang.md",
             "pages/oppsett/index.html",
+            "pages/install.sh",
+            "pages/install.ps1",
             "scripts/check-release",
             "scripts/test",
         ):
@@ -103,6 +105,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Bygg og prøv pakken i et rent Python-miljø.")
     parser.add_argument("--python", default=sys.executable, help="Python 3.11 eller nyere")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "dist")
+    parser.add_argument(
+        "--no-tests",
+        action="store_true",
+        help="bygg, installer og kontroller pakken uten å kjøre testene, når en annen jobb "
+        "kjører dem på det samme treet",
+    )
     args = parser.parse_args()
     if shutil.which("uv") is None:
         parser.error("Installer uv før du kjører lanseringssjekken")
@@ -143,6 +151,9 @@ def main() -> None:
         run("uv", "pip", "install", "--quiet", "--python", str(python), str(wheel), cwd=work)
         run("uv", "pip", "check", "--python", str(python), cwd=work)
         run(str(binaries / f"familiekilder-mcp{suffix}"), "--version", cwd=work)
+        if args.no_tests:
+            print("Testene er ikke kjørt (--no-tests).")
+            return
         tests = sorted((source / "tests").glob("test_*.py"))
         browser = [path for path in tests if "headless_browser" in path.read_text(encoding="utf-8")]
         others = [path for path in tests if path not in browser]

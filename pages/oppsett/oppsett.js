@@ -34,9 +34,9 @@
     incompatibleAction: 'Prøv igjen',
     noContactTitle: 'Vi får ikke kontakt med Familiekilder på denne maskinen',
     noContactDetail:
-      'Du kan prøve igjen, åpne veiviseren direkte under, eller sende beskjeden under til AI-agenten.',
+      'Kjør kommandoen under i terminalen for å installere eller starte oppsettet, og klikk Prøv igjen. Du kan også åpne veiviseren direkte under.',
     disconnectedDetail:
-      'Veiviseren på maskinen svarer ikke lenger. Send beskjeden under til AI-agenten for å starte den igjen, og klikk Prøv igjen.',
+      'Veiviseren på maskinen svarer ikke lenger. Start oppsettet igjen med kommandoen under, og klikk Prøv igjen.',
     assetErrorTitle: 'Veiviseren kunne ikke lastes på denne siden',
     assetErrorDetail:
       'Veiviserskriptet ble ikke lastet inn. Last siden på nytt, eller åpne den lokale veiviseren direkte under.',
@@ -48,6 +48,8 @@
     noContactAction: 'Prøv igjen',
     copiedFeedback: 'Beskjeden er kopiert.',
     selectedFeedback: 'Beskjeden er merket. Kopier den med Ctrl+C eller Cmd+C.',
+    copiedInstallFeedback: 'Kommandoen er kopiert.',
+    selectedInstallFeedback: 'Kommandoen er merket. Kopier den med Ctrl+C eller Cmd+C.',
   };
 
   function isEmbeddedInFrame() {
@@ -690,24 +692,103 @@
     selection.addRange(range);
   }
 
-  async function copyAgentMessage() {
-    const messageNode = byId('agent-message');
-    const feedbackNode = byId('copy-feedback');
-    const text = messageNode.textContent;
+  let selectedPlatform = 'unix';
+
+  function detectDefaultPlatform() {
+    if (typeof navigator === 'undefined' || !navigator) {
+      return 'unix';
+    }
+    const platform = String(navigator.platform || navigator.userAgent || '');
+    return /win/i.test(platform) ? 'windows' : 'unix';
+  }
+
+  function selectPlatform(platform, options = {}) {
+    selectedPlatform = platform === 'windows' ? 'windows' : 'unix';
+    const isWindows = selectedPlatform === 'windows';
+    const unixTab = byId('platform-unix');
+    const windowsTab = byId('platform-windows');
+    const unixPanel = byId('install-panel-unix');
+    const windowsPanel = byId('install-panel-windows');
+    const feedbackNode = byId('copy-install-feedback');
+
+    if (unixTab) {
+      unixTab.className = isWindows ? 'platform-tab' : 'platform-tab active';
+      unixTab.setAttribute('aria-selected', isWindows ? 'false' : 'true');
+      unixTab.setAttribute('tabindex', isWindows ? '-1' : '0');
+    }
+    if (windowsTab) {
+      windowsTab.className = isWindows ? 'platform-tab active' : 'platform-tab';
+      windowsTab.setAttribute('aria-selected', isWindows ? 'true' : 'false');
+      windowsTab.setAttribute('tabindex', isWindows ? '0' : '-1');
+    }
+    if (unixPanel) unixPanel.hidden = isWindows;
+    if (windowsPanel) windowsPanel.hidden = !isWindows;
+    if (feedbackNode) feedbackNode.hidden = true;
+    if (options.focus) {
+      const activeTab = isWindows ? windowsTab : unixTab;
+      if (activeTab && typeof activeTab.focus === 'function') {
+        activeTab.focus();
+      }
+    }
+  }
+
+  function onPlatformTabKeydown(event) {
+    if (!event) {
+      return;
+    }
+    let next = null;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      next = selectedPlatform === 'windows' ? 'unix' : 'windows';
+    } else if (event.key === 'Home') {
+      next = 'unix';
+    } else if (event.key === 'End') {
+      next = 'windows';
+    }
+    if (next) {
+      if (typeof event.preventDefault === 'function') {
+        event.preventDefault();
+      }
+      selectPlatform(next, { focus: true });
+    }
+  }
+
+  async function copyNodeText(node, feedbackNode, copiedText, selectedText) {
+    const text = node.textContent;
     const clipboard = getClipboardApi();
     try {
       if (!clipboard || typeof clipboard.writeText !== 'function') {
         throw new Error('Clipboard API is unavailable');
       }
       await clipboard.writeText(text);
-      feedbackNode.textContent = TEXT.copiedFeedback;
+      feedbackNode.textContent = copiedText;
       feedbackNode.hidden = false;
     } catch (_error) {
-      // Without clipboard access, select the message so the user can copy it manually.
-      selectNodeContents(messageNode);
-      feedbackNode.textContent = TEXT.selectedFeedback;
+      // Without clipboard access, select the text so the user can copy it manually.
+      selectNodeContents(node);
+      feedbackNode.textContent = selectedText;
       feedbackNode.hidden = false;
     }
+  }
+
+  async function copyInstallCommand() {
+    const nodeId = selectedPlatform === 'windows' ? 'install-command-windows' : 'install-command-unix';
+    const commandNode = byId(nodeId);
+    const feedbackNode = byId('copy-install-feedback');
+    if (!commandNode || !feedbackNode) {
+      return;
+    }
+    await copyNodeText(
+      commandNode,
+      feedbackNode,
+      TEXT.copiedInstallFeedback,
+      TEXT.selectedInstallFeedback,
+    );
+  }
+
+  async function copyAgentMessage() {
+    const messageNode = byId('agent-message');
+    const feedbackNode = byId('copy-feedback');
+    await copyNodeText(messageNode, feedbackNode, TEXT.copiedFeedback, TEXT.selectedFeedback);
   }
 
   function reopenFromClosed() {
@@ -721,6 +802,24 @@
 
   function init() {
     byId('check-panel').hidden = false;
+    const installSection = byId('install-section');
+    const platformTabs = byId('platform-tabs');
+    const copyInstall = byId('copy-install');
+    const unixTab = byId('platform-unix');
+    const windowsTab = byId('platform-windows');
+    if (installSection && platformTabs && unixTab && windowsTab) {
+      installSection.dataset.tabs = 'ready';
+      platformTabs.hidden = false;
+      unixTab.addEventListener('click', () => selectPlatform('unix'));
+      windowsTab.addEventListener('click', () => selectPlatform('windows'));
+      unixTab.addEventListener('keydown', onPlatformTabKeydown);
+      windowsTab.addEventListener('keydown', onPlatformTabKeydown);
+      selectPlatform(detectDefaultPlatform());
+    }
+    if (copyInstall) {
+      copyInstall.hidden = false;
+      copyInstall.addEventListener('click', copyInstallCommand);
+    }
     byId('copy-message').hidden = false;
     byId('copy-message').addEventListener('click', copyAgentMessage);
     if (isEmbeddedInFrame()) {

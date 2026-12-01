@@ -1,0 +1,725 @@
+"""Tests for the GitHub Pages one-line install scripts (install.sh and install.ps1)."""
+
+from __future__ import annotations
+
+import http.server
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+from typing import Callable
+import unittest
+import zipfile
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PAGES_DIR = PROJECT_ROOT / "pages"
+INSTALL_SH = PAGES_DIR / "install.sh"
+INSTALL_PS1 = PAGES_DIR / "install.ps1"
+
+FAKE_PYPROJECT = b'[project]\nname = "familiekilder-mcp"\n'
+
+FAKE_SETUP_PY = """from __future__ import annotations
+import json
+import os
+from pathlib import Path
+import sys
+
+print("Lokal veiviser: http://127.0.0.1:28417", flush=True)
+print("Oppsettsside: https://familiekilder.github.io/familiekilder-mcp/oppsett/", flush=True)
+record = Path(__file__).resolve().parents[1] / "setup-called.json"
+record.write_text(
+    json.dumps({"argv": sys.argv[1:], "cwd": str(Path.cwd())}),
+    encoding="utf-8",
+)
+code = int(os.environ.get("FAKE_SETUP_EXIT", "0"))
+raise SystemExit(code)
+"""
+
+
+def _build_tar_gz(
+    entries: list[tuple[str, bytes, int]],
+    *,
+    symlinks: list[tuple[str, str]] = (),
+) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
+        archive.pax_headers["comment"] = "0123456789abcdef0123456789abcdef01234567"
+        for name, content, mode in entries:
+            info = tarfile.TarInfo(name=name)
+            info.size = len(content)
+            info.mode = mode
+            archive.addfile(info, io.BytesIO(content))
+        for name, linkname in symlinks:
+            info = tarfile.TarInfo(name=name)
+            info.type = tarfile.SYMTYPE
+            info.linkname = linkname
+            archive.addfile(info)
+    return buffer.getvalue()
+
+
+def _build_zip(
+    entries: list[tuple[str, bytes]],
+    *,
+    symlinks: list[tuple[str, str]] = (),
+) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, content in entries:
+            archive.writestr(name, content)
+        for name, target in symlinks:
+            info = zipfile.ZipInfo(name)
+            info.external_attr = 0o120777 << 16
+            archive.writestr(info, target.encode("utf-8"))
+    return buffer.getvalue()
+
+
+class _ArchiveServer:
+    def __init__(
+        self,
+        payloads: dict[str, bytes],
+        *,
+        on_request: Callable[[str], None] | None = None,
+    ) -> None:
+        self._payloads = payloads
+        self._on_request = on_request
+        self.requests: list[str] = []
+        self._server: http.server.ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+
+    def __enter__(self) -> _ArchiveServer:
+        payloads = self._payloads
+        on_request = self._on_request
+        requests = self.requests
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                requests.append(self.path)
+                if on_request is not None:
+                    on_request(self.path)
+                data = payloads.get(self.path)
+                if data is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+    def url(self, path: str) -> str:
+        assert self._server is not None
+        host, port = self._server.server_address
+        return f"http://{host}:{port}{path}"
+
+
+class InstallScriptStaticTests(unittest.TestCase):
+    def test_install_ps1_is_pure_ascii_for_powershell_51(self) -> None:
+        raw = INSTALL_PS1.read_bytes()
+        non_ascii = [byte for byte in raw if byte >= 0x80]
+        self.assertEqual(non_ascii, [], "install.ps1 must stay pure ASCII for PowerShell 5.1")
+
+    def test_install_scripts_reference_github_archive_urls_and_safe_discovery(self) -> None:
+        sh_text = INSTALL_SH.read_text(encoding="utf-8")
+        ps1_text = INSTALL_PS1.read_text(encoding="utf-8")
+        self.assertIn(
+            "https://github.com/familiekilder/familiekilder-mcp/archive/refs/heads/main.tar.gz",
+            sh_text,
+        )
+        self.assertIn(
+            "https://github.com/familiekilder/familiekilder-mcp/archive/refs/heads/main.zip",
+            ps1_text,
+        )
+        self.assertIn("-0p", ps1_text)
+        self.assertNotIn("'-3'", ps1_text)
+
+
+@unittest.skipIf(os.name == "nt", "POSIX shell tests run on macOS and Linux")
+class InstallShTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.sh = shutil.which("sh")
+        self.curl = shutil.which("curl")
+        if not self.sh or not self.curl:
+            self.skipTest("sh and curl are required")
+        self.temp_dir = tempfile.TemporaryDirectory(prefix="familiekilder-install-sh-")
+        self.addCleanup(self.temp_dir.cleanup)
+        self.work_dir = Path(self.temp_dir.name) / "mappe med æøå"
+        self.work_dir.mkdir()
+
+    def _run_sh(
+        self,
+        *,
+        args: list[str] = (),
+        env_extra: dict[str, str] | None = None,
+        via_sh_c: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ)
+        env.pop("FAMILIEKILDER_ARCHIVE_URL", None)
+        env.pop("FAMILIEKILDER_PYTHON", None)
+        env.pop("FAMILIEKILDER_REUSE_EXISTING", None)
+        env.pop("FAKE_SETUP_EXIT", None)
+        if env_extra:
+            env.update(env_extra)
+        if via_sh_c:
+            script_text = INSTALL_SH.read_text(encoding="utf-8")
+            cmd = [self.sh, "-c", script_text, "sh", *args]
+            return subprocess.run(
+                cmd,
+                cwd=self.work_dir,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                encoding="utf-8",
+                timeout=30,
+                start_new_session=True,
+            )
+        return subprocess.run(
+            [self.sh, str(INSTALL_SH), *args],
+            cwd=self.work_dir,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=30,
+            start_new_session=True,
+        )
+
+    def _existing_install_with_logging_venv(self) -> tuple[Path, Path]:
+        """A valid-looking folder whose venv Python logs every call it gets."""
+        target = self.work_dir / "familiekilder-mcp"
+        (target / "scripts").mkdir(parents=True)
+        (target / "pyproject.toml").write_bytes(FAKE_PYPROJECT)
+        (target / "scripts" / "setup.py").write_text("raise SystemExit(99)\n", encoding="utf-8")
+        venv_bin = target / ".private" / "venv" / "bin"
+        venv_bin.mkdir(parents=True)
+        called_log = target / "venv-called.txt"
+        fake_venv_python = venv_bin / "python"
+        fake_venv_python.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"$*\" >> '{called_log}'\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        fake_venv_python.chmod(0o755)
+        return target, called_log
+
+    def test_missing_python_exits_gracefully_without_creating_folder(self) -> None:
+        fake_old_python = self.work_dir / "old-python"
+        fake_old_python.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        fake_old_python.chmod(0o755)
+
+        result = self._run_sh(env_extra={"FAMILIEKILDER_PYTHON": str(fake_old_python)})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Python 3.11 eller nyere", result.stderr)
+        self.assertFalse((self.work_dir / "familiekilder-mcp").exists())
+
+    def test_fresh_install_uses_isolated_mode_and_ignores_cwd_shadow_modules(self) -> None:
+        # Shadow modules in the launch directory must never execute during probes or setup.
+        poison = 'raise SystemExit("POISON_MODULE_EXECUTED")\n'
+        (self.work_dir / "venv.py").write_text(poison, encoding="utf-8")
+        (self.work_dir / "ensurepip.py").write_text(poison, encoding="utf-8")
+
+        archive_bytes = _build_tar_gz(
+            [
+                ("familiekilder-mcp-main/pyproject.toml", FAKE_PYPROJECT, 0o644),
+                ("familiekilder-mcp-main/scripts/setup.py", FAKE_SETUP_PY.encode("utf-8"), 0o644),
+                ("familiekilder-mcp-main/scripts/tool", b"#!/bin/sh\necho ok\n", 0o755),
+                ("familiekilder-mcp-main/.github/check.yml", b"name: check\n", 0o644),
+            ]
+        )
+        with _ArchiveServer({"/main.tar.gz": archive_bytes}) as server:
+            result = self._run_sh(
+                args=["--no-open", "--port", "0"],
+                env_extra={
+                    "FAMILIEKILDER_ARCHIVE_URL": server.url("/main.tar.gz"),
+                    "FAMILIEKILDER_PYTHON": sys.executable,
+                },
+                via_sh_c=True,
+            )
+
+        self.assertEqual(
+            result.returncode, 0, f"STDERR:\n{result.stderr}\nSTDOUT:\n{result.stdout}"
+        )
+        self.assertNotIn("POISON_MODULE_EXECUTED", result.stderr)
+        self.assertIn("Lokal veiviser: http://127.0.0.1:28417", result.stdout)
+        target = self.work_dir / "familiekilder-mcp"
+        self.assertTrue((target / "scripts" / "setup.py").is_file())
+        self.assertTrue((target / ".github" / "check.yml").is_file())
+        tool_mode = stat.S_IMODE((target / "scripts" / "tool").stat().st_mode)
+        self.assertEqual(tool_mode, 0o755)
+
+        called = json.loads((target / "setup-called.json").read_text(encoding="utf-8"))
+        self.assertEqual(called["argv"], ["--no-open", "--port", "0"])
+        self.assertEqual(Path(called["cwd"]).resolve(), self.work_dir.resolve())
+
+        leftover_stage = [
+            p for p in self.work_dir.iterdir() if p.name.startswith(".familiekilder-install")
+        ]
+        self.assertEqual(leftover_stage, [])
+
+    def test_reuses_existing_venv_after_opt_in_without_downloading(self) -> None:
+        _target, called_log = self._existing_install_with_logging_venv()
+
+        with _ArchiveServer({}) as server:
+            result = self._run_sh(
+                args=["--no-open"],
+                env_extra={
+                    "FAMILIEKILDER_ARCHIVE_URL": server.url("/main.tar.gz"),
+                    "FAMILIEKILDER_PYTHON": sys.executable,
+                    "FAMILIEKILDER_REUSE_EXISTING": "1",
+                },
+            )
+            self.assertEqual(server.requests, [])
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The folder's own Python only gets the import probe and the setup call;
+        # the folder is validated with the system Python.
+        self.assertEqual(
+            called_log.read_text(encoding="utf-8").splitlines(),
+            ["-I -c import familiekilder.source_cli", "-I -m familiekilder setup --no-open"],
+        )
+
+    def test_existing_folder_runs_no_code_without_opt_in(self) -> None:
+        target, called_log = self._existing_install_with_logging_venv()
+
+        result = self._run_sh(env_extra={"FAMILIEKILDER_PYTHON": sys.executable})
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Bruker ikke den eksisterende mappen", result.stderr)
+        self.assertIn("FAMILIEKILDER_REUSE_EXISTING=1", result.stderr)
+        self.assertFalse(called_log.exists())
+        self.assertFalse((target / "setup-called.json").exists())
+
+    def test_python_discovery_skips_a_python_without_venv_support(self) -> None:
+        fake_bin = Path(self.temp_dir.name) / "fake-bin"
+        fake_bin.mkdir()
+        # The tools the script needs, and no other Python than the two fakes below.
+        for tool in ("sh", "curl", "mktemp", "uname", "rm", "cat"):
+            found = shutil.which(tool)
+            if found is None:
+                self.skipTest(f"{tool} is required")
+            (fake_bin / tool).symlink_to(found)
+        wrong_log = fake_bin / "python3-without-venv.txt"
+        without_venv = fake_bin / "python3"
+        without_venv.write_text(
+            "#!/bin/sh\n"
+            'case "$3" in\n'
+            "  *version_info*) exit 0 ;;\n"
+            "  *ensurepip*) exit 1 ;;\n"
+            "esac\n"
+            f"printf '%s\\n' \"$*\" >> '{wrong_log}'\n"
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        without_venv.chmod(0o755)
+        with_venv = fake_bin / "python3.12"
+        with_venv.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+        with_venv.chmod(0o755)
+
+        archive_bytes = _build_tar_gz(
+            [
+                ("familiekilder-mcp-main/pyproject.toml", FAKE_PYPROJECT, 0o644),
+                ("familiekilder-mcp-main/scripts/setup.py", FAKE_SETUP_PY.encode("utf-8"), 0o644),
+            ]
+        )
+        with _ArchiveServer({"/main.tar.gz": archive_bytes}) as server:
+            result = self._run_sh(
+                env_extra={
+                    "FAMILIEKILDER_ARCHIVE_URL": server.url("/main.tar.gz"),
+                    "PATH": str(fake_bin),
+                }
+            )
+
+        self.assertEqual(
+            result.returncode, 0, f"STDERR:\n{result.stderr}\nSTDOUT:\n{result.stdout}"
+        )
+        self.assertFalse(wrong_log.exists())
+        self.assertTrue((self.work_dir / "familiekilder-mcp" / "setup-called.json").is_file())
+
+    def test_refuses_unrelated_directory_wrong_project_and_symlinks(self) -> None:
+        target = self.work_dir / "familiekilder-mcp"
+        (target / "scripts").mkdir(parents=True)
+        (target / "scripts" / "setup.py").write_text("raise SystemExit(99)\n", encoding="utf-8")
+        (target / "pyproject.toml").write_text(
+            '[project]\nname = "annet-prosjekt"\n', encoding="utf-8"
+        )
+
+        wrong_project = self._run_sh(env_extra={"FAMILIEKILDER_PYTHON": sys.executable})
+        self.assertEqual(wrong_project.returncode, 1)
+        self.assertIn("ser ikke ut som en familiekilder-mcp-installasjon", wrong_project.stderr)
+
+        # Symlinked scripts/setup.py inside an otherwise valid-looking folder must be rejected.
+        outside_script = self.work_dir / "outside.py"
+        outside_script.write_text("raise SystemExit(99)\n", encoding="utf-8")
+        (target / "pyproject.toml").write_bytes(FAKE_PYPROJECT)
+        (target / "scripts" / "setup.py").unlink()
+        (target / "scripts" / "setup.py").symlink_to(outside_script)
+
+        linked_setup = self._run_sh(env_extra={"FAMILIEKILDER_PYTHON": sys.executable})
+        self.assertEqual(linked_setup.returncode, 1)
+        self.assertIn("symbolske lenker", linked_setup.stderr)
+
+        # Top-level symlink must also be rejected.
+        shutil.rmtree(target)
+        elsewhere = self.work_dir / "elsewhere"
+        elsewhere.mkdir()
+        target.symlink_to(elsewhere)
+
+        sym_result = self._run_sh(env_extra={"FAMILIEKILDER_PYTHON": sys.executable})
+        self.assertEqual(sym_result.returncode, 1)
+        self.assertIn("symbolsk lenke", sym_result.stderr)
+
+    def test_atomic_move_fails_if_destination_appears_during_download(self) -> None:
+        target = self.work_dir / "familiekilder-mcp"
+        archive_bytes = _build_tar_gz(
+            [
+                ("familiekilder-mcp-main/pyproject.toml", FAKE_PYPROJECT, 0o644),
+                ("familiekilder-mcp-main/scripts/setup.py", FAKE_SETUP_PY.encode("utf-8"), 0o644),
+            ]
+        )
+
+        def create_race_dir(_path: str) -> None:
+            target.mkdir(exist_ok=True)
+
+        with _ArchiveServer({"/main.tar.gz": archive_bytes}, on_request=create_race_dir) as server:
+            result = self._run_sh(
+                env_extra={
+                    "FAMILIEKILDER_ARCHIVE_URL": server.url("/main.tar.gz"),
+                    "FAMILIEKILDER_PYTHON": sys.executable,
+                }
+            )
+
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((target / "root").exists())
+        self.assertFalse((target / "setup-called.json").exists())
+        leftovers = [
+            p for p in self.work_dir.iterdir() if p.name.startswith(".familiekilder-install")
+        ]
+        self.assertEqual(leftovers, [])
+
+    def test_documented_oneliner_exits_nonzero_when_download_fails(self) -> None:
+        with _ArchiveServer({}) as server:
+            url = server.url("/missing.sh")
+            result = subprocess.run(
+                [self.sh, "-c", f's=$(curl -fsSL "{url}") && sh -c "$s"'],
+                cwd=self.work_dir,
+                capture_output=True,
+                encoding="utf-8",
+                timeout=30,
+            )
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_rejects_archive_with_path_traversal_or_symlink(self) -> None:
+        bad_traversal = _build_tar_gz(
+            [
+                ("familiekilder-mcp-main/scripts/setup.py", b"", 0o644),
+                ("familiekilder-mcp-main/../../escape.txt", b"bad", 0o644),
+            ]
+        )
+        bad_symlink = _build_tar_gz(
+            [("familiekilder-mcp-main/scripts/setup.py", b"", 0o644)],
+            symlinks=[("familiekilder-mcp-main/link", "/etc/passwd")],
+        )
+        with _ArchiveServer(
+            {"/traversal.tar.gz": bad_traversal, "/sym.tar.gz": bad_symlink}
+        ) as server:
+            for path, expected_error in (
+                ("/traversal.tar.gz", "Ugyldig sti i arkivet"),
+                ("/sym.tar.gz", "Ustøttet filtype i arkivet"),
+            ):
+                with self.subTest(path=path):
+                    result = self._run_sh(
+                        env_extra={
+                            "FAMILIEKILDER_ARCHIVE_URL": server.url(path),
+                            "FAMILIEKILDER_PYTHON": sys.executable,
+                        }
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(expected_error, result.stderr)
+                    self.assertIn(path, server.requests)
+                    self.assertFalse((self.work_dir / "familiekilder-mcp").exists())
+                    leftovers = [
+                        p
+                        for p in self.work_dir.iterdir()
+                        if p.name.startswith(".familiekilder-install")
+                    ]
+                    self.assertEqual(leftovers, [])
+
+
+@unittest.skipUnless(os.name == "nt", "Windows PowerShell tests run on Windows")
+class InstallPs1Tests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.powershell = str(
+            Path(os.environ.get("SYSTEMROOT", "C:\\Windows"))
+            / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        )
+        if not Path(self.powershell).is_file():
+            self.skipTest("Windows PowerShell 5.1 not found")
+        self.temp_dir = tempfile.TemporaryDirectory(prefix="familiekilder-install-ps1-")
+        self.addCleanup(self.temp_dir.cleanup)
+        self.work_dir = Path(self.temp_dir.name) / "mappe med æøå"
+        self.work_dir.mkdir()
+
+    def _clean_env(self, env_extra: dict[str, str] | None = None) -> dict[str, str]:
+        env = dict(os.environ)
+        env.pop("FAMILIEKILDER_ARCHIVE_URL", None)
+        env.pop("FAMILIEKILDER_PYTHON", None)
+        env.pop("FAMILIEKILDER_REUSE_EXISTING", None)
+        env.pop("FAKE_SETUP_EXIT", None)
+        if env_extra:
+            env.update(env_extra)
+        return env
+
+    def _run_ps1(
+        self,
+        *,
+        args: list[str] = (),
+        env_extra: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                self.powershell,
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(INSTALL_PS1),
+                *args,
+            ],
+            cwd=self.work_dir,
+            env=self._clean_env(env_extra),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+
+    def test_missing_python_exits_gracefully(self) -> None:
+        result = self._run_ps1(
+            env_extra={"FAMILIEKILDER_PYTHON": str(self.work_dir / "missing.exe")}
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Python 3.11", result.stderr)
+        self.assertFalse((self.work_dir / "familiekilder-mcp").exists())
+
+    def test_py_launcher_discovery_uses_list_paths_only(self) -> None:
+        # Keep the fake batch helper under an ASCII temp path for cmd.exe.
+        fake_bin = Path(self.temp_dir.name) / "fake-bin"
+        fake_bin.mkdir()
+        py_log = fake_bin / "py-args.txt"
+        py_cmd = fake_bin / "py.cmd"
+        py_cmd.write_text(
+            "@echo off\r\n"
+            f'echo %*>> "{py_log}"\r\n'
+            'if "%1"=="-0p" (\r\n'
+            f"  echo  -V:3.14 *        {sys.executable}\r\n"
+            "  exit /b 0\r\n"
+            ")\r\n"
+            "exit /b 99\r\n",
+            encoding="utf-8",
+        )
+        archive_bytes = _build_zip(
+            [
+                ("familiekilder-mcp-main/pyproject.toml", FAKE_PYPROJECT),
+                ("familiekilder-mcp-main/scripts/setup.py", FAKE_SETUP_PY.encode("utf-8")),
+            ]
+        )
+        with _ArchiveServer({"/main.zip": archive_bytes}) as server:
+            result = self._run_ps1(
+                env_extra={
+                    "FAMILIEKILDER_ARCHIVE_URL": server.url("/main.zip"),
+                    "PATH": f"{fake_bin};{os.environ.get('PATH', '')}",
+                }
+            )
+        self.assertEqual(
+            result.returncode, 0, f"STDERR:\n{result.stderr}\nSTDOUT:\n{result.stdout}"
+        )
+        logged = [
+            line.strip() for line in py_log.read_text(encoding="utf-8").splitlines() if line.strip()
+        ]
+        self.assertEqual(logged, ["-0p"])
+
+    def test_fresh_install_streams_stdout_ignores_shadow_modules_and_preserves_exit_code(
+        self,
+    ) -> None:
+        poison = 'raise SystemExit("POISON_MODULE_EXECUTED")\n'
+        (self.work_dir / "venv.py").write_text(poison, encoding="utf-8")
+        (self.work_dir / "ensurepip.py").write_text(poison, encoding="utf-8")
+
+        archive_bytes = _build_zip(
+            [
+                ("familiekilder-mcp-main/pyproject.toml", FAKE_PYPROJECT),
+                ("familiekilder-mcp-main/scripts/setup.py", FAKE_SETUP_PY.encode("utf-8")),
+                ("familiekilder-mcp-main/.github/check.yml", b"name: check\n"),
+            ]
+        )
+        with _ArchiveServer({"/main.zip": archive_bytes}) as server:
+            result = self._run_ps1(
+                args=["--no-open", "--port", "0"],
+                env_extra={
+                    "FAMILIEKILDER_ARCHIVE_URL": server.url("/main.zip"),
+                    "FAMILIEKILDER_PYTHON": sys.executable,
+                    "FAKE_SETUP_EXIT": "7",
+                },
+            )
+
+        self.assertEqual(
+            result.returncode, 7, f"STDERR:\n{result.stderr}\nSTDOUT:\n{result.stdout}"
+        )
+        self.assertNotIn("POISON_MODULE_EXECUTED", result.stderr)
+        self.assertIn("Lokal veiviser: http://127.0.0.1:28417", result.stdout)
+        target = self.work_dir / "familiekilder-mcp"
+        self.assertTrue((target / "scripts" / "setup.py").is_file())
+        self.assertTrue((target / ".github" / "check.yml").is_file())
+        called = json.loads((target / "setup-called.json").read_text(encoding="utf-8"))
+        self.assertEqual(called["argv"], ["--no-open", "--port", "0"])
+        self.assertEqual(Path(called["cwd"]).resolve(), self.work_dir.resolve())
+
+    def test_iex_mode_streams_stdout_and_does_not_exit_caller_shell(self) -> None:
+        # Simulate `irm ... | iex`: failing on missing Python must not close the interactive shell.
+        command = (
+            "$ErrorActionPreference = 'Continue'; "
+            f"$code = [IO.File]::ReadAllText('{INSTALL_PS1}'); "
+            "try { Invoke-Expression $code } catch { Write-Output \"CAUGHT=$_\" }; "
+            "Write-Output \"EAP=$ErrorActionPreference\"; "
+            "Write-Output 'CALLER_STILL_ALIVE'"
+        )
+        result = subprocess.run(
+            [
+                self.powershell,
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                command,
+            ],
+            cwd=self.work_dir,
+            env=self._clean_env({"FAMILIEKILDER_PYTHON": str(self.work_dir / "missing.exe")}),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+        self.assertEqual(
+            result.returncode, 0, f"STDERR:\n{result.stderr}\nSTDOUT:\n{result.stdout}"
+        )
+        self.assertIn("Python 3.11", result.stderr)
+        self.assertIn("CAUGHT=familiekilder-mcp-oppsett avsluttet med kode 1.", result.stdout)
+        self.assertIn("EAP=Continue", result.stdout)
+        self.assertIn("CALLER_STILL_ALIVE", result.stdout)
+
+    def test_refuses_unrelated_existing_directory_and_wrong_project(self) -> None:
+        target = self.work_dir / "familiekilder-mcp"
+        (target / "scripts").mkdir(parents=True)
+        (target / "scripts" / "setup.py").write_text("raise SystemExit(99)\n", encoding="utf-8")
+        (target / "pyproject.toml").write_text(
+            '[project]\nname = "annet-prosjekt"\n', encoding="utf-8"
+        )
+
+        result = self._run_ps1(env_extra={"FAMILIEKILDER_PYTHON": sys.executable})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ser ikke ut som en familiekilder-mcp-installasjon", result.stderr)
+
+    def test_existing_folder_runs_no_code_without_opt_in(self) -> None:
+        target = self.work_dir / "familiekilder-mcp"
+        (target / "scripts").mkdir(parents=True)
+        (target / "pyproject.toml").write_bytes(FAKE_PYPROJECT)
+        (target / "scripts" / "setup.py").write_text(FAKE_SETUP_PY, encoding="utf-8")
+
+        refused = self._run_ps1(env_extra={"FAMILIEKILDER_PYTHON": sys.executable})
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("FAMILIEKILDER_REUSE_EXISTING=1", refused.stderr)
+        self.assertFalse((target / "setup-called.json").exists())
+
+        accepted = self._run_ps1(
+            env_extra={
+                "FAMILIEKILDER_PYTHON": sys.executable,
+                "FAMILIEKILDER_REUSE_EXISTING": "1",
+            }
+        )
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertTrue((target / "setup-called.json").exists())
+
+    def test_atomic_move_fails_if_destination_appears_during_download(self) -> None:
+        target = self.work_dir / "familiekilder-mcp"
+        archive_bytes = _build_zip(
+            [
+                ("familiekilder-mcp-main/pyproject.toml", FAKE_PYPROJECT),
+                ("familiekilder-mcp-main/scripts/setup.py", FAKE_SETUP_PY.encode("utf-8")),
+            ]
+        )
+
+        def create_race_dir(_path: str) -> None:
+            target.mkdir(exist_ok=True)
+
+        with _ArchiveServer({"/main.zip": archive_bytes}, on_request=create_race_dir) as server:
+            result = self._run_ps1(
+                env_extra={
+                    "FAMILIEKILDER_ARCHIVE_URL": server.url("/main.zip"),
+                    "FAMILIEKILDER_PYTHON": sys.executable,
+                }
+            )
+
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((target / "root").exists())
+        self.assertFalse((target / "setup-called.json").exists())
+
+    def test_rejects_archive_with_traversal_or_symlink(self) -> None:
+        bad_traversal = _build_zip(
+            [
+                ("familiekilder-mcp-main/scripts/setup.py", b""),
+                ("familiekilder-mcp-main/../../escape.txt", b"bad"),
+            ]
+        )
+        bad_symlink = _build_zip(
+            [("familiekilder-mcp-main/scripts/setup.py", b"")],
+            symlinks=[("familiekilder-mcp-main/link", "C:/Windows/win.ini")],
+        )
+        with _ArchiveServer({"/traversal.zip": bad_traversal, "/sym.zip": bad_symlink}) as server:
+            for path, expected_error in (
+                ("/traversal.zip", "Ugyldig sti i arkivet"),
+                ("/sym.zip", "Symbolske lenker i arkivet"),
+            ):
+                with self.subTest(path=path):
+                    result = self._run_ps1(
+                        env_extra={
+                            "FAMILIEKILDER_ARCHIVE_URL": server.url(path),
+                            "FAMILIEKILDER_PYTHON": sys.executable,
+                        }
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(expected_error, result.stderr)
+                    self.assertIn(path, server.requests)
+                    self.assertFalse((self.work_dir / "familiekilder-mcp").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,12 +14,13 @@
   [oppsettsveiledningen](docs/kom-i-gang.md),
   [prompter som virker](docs/oppskrifter.md) og
   [arkitekturen](docs/arkitektur.md).
-- Veiviseren spør ikke lenger hvilken AI-app du bruker. I steg 2 legger den
-  familiekilder-mcp inn i Claude Desktop, Claude Code og ChatGPT / Codex når
-  den finner dem på maskinen, og viser status for hver. Claude Code er nytt og
-  registreres i `~/.claude.json`, som `claude mcp add --scope user`. En app
-  som ikke er funnet, kan legges til med «Legg til likevel». `doctor` viser
-  også Claude Code.
+- I steg 2 viser veiviseren nå hvilke av Claude Desktop, Claude Code og
+  ChatGPT / Codex som er funnet på maskinen (grønn eller rød prikk), uten å
+  endre konfigurasjonen automatisk. På appene som er funnet, velger du selv
+  «Koble til» (eller «Oppdater kobling») og kan bruke «Fjern kobling» for å
+  fjerne MCP-koblingen igjen, også fra den faste oppsettssiden. Claude Code er
+  nytt og registreres i `~/.claude.json`, som `claude mcp add --scope user`.
+  `doctor` viser også Claude Code.
 - Ny fast oppsettsside på
   `https://familiekilder.github.io/familiekilder-mcp/oppsett/` (publisert fra
   `pages/` med GitHub Pages) og fast lokal port `28417` som standard for

@@ -113,30 +113,87 @@
               på maskinen.
             </h1>
             <p class="intro">
-              Vi legger til familiekilder-mcp i AI-appene vi finner på maskinen, så du slipper å
-              velge. Andre tilkoblinger beholdes.
+              Her ser du hvilke AI-apper som er funnet på maskinen. Velg selv hvilke du vil koble
+              til familiekilder-mcp, eller fjern koblingen igjen. Andre tilkoblinger beholdes.
             </p>
             <div class="clients">
               <article class="client" data-client-card="claude">
-                <span class="client-mark" aria-hidden="true">C</span>
+                <div class="client-head">
+                  <span class="client-mark" aria-hidden="true">C</span>
+                  <span class="client-detected" id="claude-detected">
+                    <span class="client-dot" aria-hidden="true"></span>
+                    <span class="client-detected-label" id="claude-detected-label"></span>
+                  </span>
+                </div>
                 <h2>Claude Desktop</h2>
                 <p>Den installerte Claude-appen på Mac, Windows eller Linux.</p>
                 <p class="client-status" id="claude-status"></p>
-                <button class="secondary connect" data-client="claude" hidden></button>
+                <div class="client-actions">
+                  <button
+                    type="button"
+                    class="secondary connect"
+                    data-client="claude"
+                    hidden
+                  ></button>
+                  <button
+                    type="button"
+                    class="secondary disconnect"
+                    data-client-remove="claude"
+                    hidden
+                  ></button>
+                </div>
               </article>
               <article class="client" data-client-card="claude-code">
-                <span class="client-mark" aria-hidden="true">&gt;_</span>
+                <div class="client-head">
+                  <span class="client-mark" aria-hidden="true">&gt;_</span>
+                  <span class="client-detected" id="claude-code-detected">
+                    <span class="client-dot" aria-hidden="true"></span>
+                    <span class="client-detected-label" id="claude-code-detected-label"></span>
+                  </span>
+                </div>
                 <h2>Claude Code</h2>
                 <p>Claude i terminalen, i IDE-en eller i en app som bygger på Claude Code.</p>
                 <p class="client-status" id="claude-code-status"></p>
-                <button class="secondary connect" data-client="claude-code" hidden></button>
+                <div class="client-actions">
+                  <button
+                    type="button"
+                    class="secondary connect"
+                    data-client="claude-code"
+                    hidden
+                  ></button>
+                  <button
+                    type="button"
+                    class="secondary disconnect"
+                    data-client-remove="claude-code"
+                    hidden
+                  ></button>
+                </div>
               </article>
               <article class="client" data-client-card="codex">
-                <span class="client-mark" aria-hidden="true">↗</span>
+                <div class="client-head">
+                  <span class="client-mark" aria-hidden="true">↗</span>
+                  <span class="client-detected" id="codex-detected">
+                    <span class="client-dot" aria-hidden="true"></span>
+                    <span class="client-detected-label" id="codex-detected-label"></span>
+                  </span>
+                </div>
                 <h2>ChatGPT / Codex</h2>
                 <p>Lokal Codex-kjøring i desktopappen, CLI eller IDE.</p>
                 <p class="client-status" id="codex-status"></p>
-                <button class="secondary connect" data-client="codex" hidden></button>
+                <div class="client-actions">
+                  <button
+                    type="button"
+                    class="secondary connect"
+                    data-client="codex"
+                    hidden
+                  ></button>
+                  <button
+                    type="button"
+                    class="secondary disconnect"
+                    data-client-remove="codex"
+                    hidden
+                  ></button>
+                </div>
               </article>
             </div>
             <p class="note">

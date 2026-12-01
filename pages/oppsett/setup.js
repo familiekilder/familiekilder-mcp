@@ -10,6 +10,7 @@ let apiOrigin = '';
 let token = tokenMeta ? tokenMeta.content : '';
 let active = !remoteMode;
 let connectEpoch = 0;
+let stateGeneration = 0;
 let pollTimer = null;
 let pollController = null;
 let remoteCallbacks = null;
@@ -24,8 +25,13 @@ let renderedServices = '';
 let municipalities = null;
 let doctorReport = null;
 let doctorRunning = false;
-// The wizard registers with every AI app it finds once per page, without asking.
-let clientsConnected = false;
+const CLIENT_LABELS = {
+  claude: 'Claude Desktop',
+  'claude-code': 'Claude Code',
+  codex: 'ChatGPT / Codex',
+};
+let clientBusy = false;
+const CLIENT_REFRESH_TIMEOUT_MS = 10000;
 let currentStep = 1;
 
 function isCurrentEpoch(epoch) {
@@ -39,6 +45,15 @@ function stopPolling() {
     }
     pollTimer = null;
   }
+  if (pollController) {
+    pollController.abort();
+    pollController = null;
+  }
+}
+
+function invalidateStalePolls() {
+  stateGeneration += 1;
+  polling = false;
   if (pollController) {
     pollController.abort();
     pollController = null;
@@ -138,6 +153,7 @@ async function perform(path, value) {
   try {
     await api(path, value);
     if (!isCurrentEpoch(epoch)) return;
+    invalidateStalePolls();
     await refresh();
   } catch (exception) {
     if (!isCurrentEpoch(epoch)) return;
@@ -171,37 +187,63 @@ function showStep(number, { focus = true } = {}) {
   if (focus) {
     byId(`title-${number}`).focus();
   }
-  if (number >= 2) connectClients();
 }
 
-async function connectClients() {
-  if (!active || closed || clientsConnected || busy) return;
+async function performClientAction(path, clientId, successMessage) {
+  if (!active || closed || busy || clientBusy) return;
   const epoch = connectEpoch;
-  clientsConnected = true;
+  clientBusy = true;
+  if (currentState) renderClients(currentState);
+  error('');
+  showInfo('');
   try {
-    // Fresh state: an app may have been installed since the last poll.
-    const state = await api('/api/state');
-    if (!isCurrentEpoch(epoch)) return;
-    if (!state.clients.some((client) => client.detected && !client.configured)) return;
+    await api(path, { client: clientId });
   } catch (exception) {
     if (epoch === connectEpoch) {
-      clientsConnected = false;
+      clientBusy = false;
+      if (currentState) renderClients(currentState);
     }
-    if (
-      isCurrentEpoch(epoch) &&
-      remoteMode &&
-      exception &&
-      exception.status === 403 &&
-      remoteCallbacks &&
-      remoteCallbacks.onExpired
-    ) {
-      clearDialogsAndSensitiveState();
-      remoteCallbacks.onExpired();
+    if (!isCurrentEpoch(epoch)) return;
+    if (remoteMode && remoteCallbacks) {
+      if (exception && exception.status === 403 && remoteCallbacks.onExpired) {
+        clearDialogsAndSensitiveState();
+        await remoteCallbacks.onExpired();
+        return;
+      }
+      if (!(exception && typeof exception.status === 'number') && remoteCallbacks.onDisconnect) {
+        disconnectWizard();
+        remoteCallbacks.onDisconnect();
+        return;
+      }
     }
+    error(exception.message);
     return;
   }
   if (!isCurrentEpoch(epoch)) return;
-  await perform('/api/connect', {});
+  invalidateStalePolls();
+  const generation = stateGeneration;
+  // The buttons stay disabled until this refresh ends, so a poll cannot start a second
+  // action meanwhile. The action already succeeded: a failed refresh is left to the poll.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CLIENT_REFRESH_TIMEOUT_MS);
+  let state = null;
+  try {
+    state = await api('/api/state', undefined, controller.signal);
+  } catch (_ignored) {
+    state = null;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!isCurrentEpoch(epoch)) return;
+  clientBusy = false;
+  if (state && generation === stateGeneration) {
+    render(state);
+  } else if (currentState) {
+    renderClients(currentState);
+  }
+  if (successMessage) {
+    showInfo(successMessage);
+  }
 }
 
 function loadMunicipalities() {
@@ -489,27 +531,73 @@ function render(state) {
     item.textContent = `${name}: ${state.dependencies[key] ? 'klart' : 'ikke funnet'}`;
     dependencies.append(item);
   });
+  renderClients(state);
+  byId('test').disabled = busy;
+  byId('test-result').hidden = !state.tested;
+}
+
+function renderClients(state) {
+  const supportsDisconnect = Boolean(state.capabilities && state.capabilities.disconnect_client);
   for (const client of state.clients) {
+    const card = document.querySelector(`[data-client-card="${client.id}"]`);
+    const detectedLabel = byId(`${client.id}-detected-label`);
     const status = byId(`${client.id}-status`);
-    const node = document.querySelector(`[data-client="${client.id}"]`);
-    if (client.configured) {
-      status.textContent = 'Koblingen er lagt til.';
-    } else if (client.error) {
+    const connectBtn = document.querySelector(`[data-client="${client.id}"]`);
+    const removeBtn = document.querySelector(`[data-client-remove="${client.id}"]`);
+    const label = CLIENT_LABELS[client.id] || client.id;
+    const isDetected = !!client.detected;
+    const isConfigured = !!client.configured;
+    const isRegistered = !!client.registered;
+    const isPresent = Boolean(client.present || client.registered);
+    const hasError = !!client.error;
+
+    if (card) {
+      card.dataset.detected = isDetected ? 'true' : 'false';
+    }
+    if (detectedLabel) {
+      detectedLabel.textContent = isDetected ? 'Funnet' : 'Ikke funnet';
+    }
+
+    if (isConfigured) {
+      status.textContent = 'Koblet til.';
+    } else if (hasError) {
       status.textContent = 'Konfigurasjonen må kontrolleres.';
-    } else if (client.detected) {
+    } else if (isRegistered) {
+      status.textContent = 'Koblet til en annen installasjon.';
+    } else if (isPresent) {
+      status.textContent = 'Koblingen er slått av i appen.';
+    } else if (isDetected) {
       status.textContent = 'Ikke koblet til ennå.';
     } else {
       status.textContent = 'Ikke funnet på maskinen.';
     }
-    status.classList.toggle('pending', !client.configured);
-    node.hidden = client.configured;
-    node.disabled = busy;
-    node.textContent = client.detected ? 'Prøv igjen' : 'Legg til likevel';
+    status.classList.toggle('pending', !isConfigured && !hasError);
+    status.classList.toggle('error', hasError);
+
+    const canConnect = isDetected && !isConfigured;
+    const canRemove = supportsDisconnect && isPresent && !hasError;
+
+    if (connectBtn) {
+      connectBtn.hidden = !canConnect;
+      connectBtn.disabled = busy || clientBusy;
+      if (hasError) {
+        connectBtn.textContent = 'Prøv igjen';
+        connectBtn.setAttribute('aria-label', `Prøv å koble til ${label} igjen`);
+      } else if (isRegistered) {
+        connectBtn.textContent = 'Oppdater kobling';
+        connectBtn.setAttribute('aria-label', `Oppdater kobling for ${label}`);
+      } else {
+        connectBtn.textContent = 'Koble til';
+        connectBtn.setAttribute('aria-label', `Koble til ${label}`);
+      }
+    }
+    if (removeBtn) {
+      removeBtn.hidden = !canRemove;
+      removeBtn.disabled = busy || clientBusy;
+      removeBtn.textContent = 'Fjern kobling';
+      removeBtn.setAttribute('aria-label', `Fjern kobling fra ${label}`);
+    }
   }
-  byId('test').disabled = busy;
-  byId('test-result').hidden = !state.tested;
-  // Shown during a login: register once the login is done.
-  if (currentStep >= 2) connectClients();
 }
 
 function renderBrowsers(browsers) {
@@ -626,8 +714,10 @@ function codeNode(text) {
 
 function disconnectWizard() {
   connectEpoch += 1;
+  stateGeneration += 1;
   active = false;
   polling = false;
+  clientBusy = false;
   doctorRunning = false;
   stopPolling();
   clearDialogsAndSensitiveState();
@@ -636,6 +726,7 @@ function disconnectWizard() {
 async function refresh() {
   if (!active || polling || closed) return;
   const epoch = connectEpoch;
+  const generation = stateGeneration;
   polling = true;
   const controller =
     typeof AbortController === 'function' && typeof setTimeout === 'function'
@@ -650,11 +741,11 @@ async function refresh() {
   }
   try {
     const state = await api('/api/state', undefined, controller ? controller.signal : undefined);
-    if (!isCurrentEpoch(epoch)) return;
+    if (!isCurrentEpoch(epoch) || generation !== stateGeneration) return;
     if (refreshErrorKind !== null) error('');
     render(state);
   } catch (exception) {
-    if (!isCurrentEpoch(epoch)) return;
+    if (!isCurrentEpoch(epoch) || generation !== stateGeneration) return;
     if (exception && exception.status === 403) {
       if (remoteMode && remoteCallbacks && remoteCallbacks.onExpired) {
         clearDialogsAndSensitiveState();
@@ -699,7 +790,7 @@ async function refresh() {
     if (pollController === controller) {
       pollController = null;
     }
-    if (epoch === connectEpoch) {
+    if (epoch === connectEpoch && generation === stateGeneration) {
       polling = false;
     }
   }
@@ -766,11 +857,25 @@ document
 document
   .querySelectorAll('[data-next]')
   .forEach((node) => node.addEventListener('click', () => showStep(Number(node.dataset.next))));
-document
-  .querySelectorAll('.connect')
-  .forEach((node) =>
-    node.addEventListener('click', () => perform('/api/connect', { client: node.dataset.client })),
-  );
+document.querySelectorAll('.connect').forEach((node) =>
+  node.addEventListener('click', () => {
+    const clientId = node.dataset.client;
+    const label = CLIENT_LABELS[clientId] || clientId;
+    const existing = currentState && currentState.clients.find((item) => item.id === clientId);
+    const message =
+      existing && existing.registered && !existing.configured
+        ? `Koblingen for ${label} er oppdatert.`
+        : `Koblingen er lagt til i ${label}.`;
+    performClientAction('/api/connect', clientId, message);
+  }),
+);
+document.querySelectorAll('.disconnect').forEach((node) =>
+  node.addEventListener('click', () => {
+    const clientId = node.dataset.clientRemove;
+    const label = CLIENT_LABELS[clientId] || clientId;
+    performClientAction('/api/disconnect', clientId, `Koblingen er fjernet fra ${label}.`);
+  }),
+);
 byId('test').addEventListener('click', () => perform('/api/start', { action: 'check' }));
 byId('login-browser').addEventListener('change', async (event) => {
   const epoch = connectEpoch;
@@ -849,8 +954,10 @@ byId('token-form').addEventListener('submit', async (event) => {
   try {
     await api('/api/token', request);
     if (!isCurrentEpoch(epoch)) return;
+    invalidateStalePolls();
+    const generation = stateGeneration;
     const state = await api('/api/state');
-    if (!isCurrentEpoch(epoch)) return;
+    if (!isCurrentEpoch(epoch) || generation !== stateGeneration) return;
     tokenJob = state.job && state.job.id;
     render(state);
   } catch (exception) {
@@ -882,6 +989,7 @@ if (remoteMode) {
   window.FamiliekilderSetup = {
     async connect(options) {
       connectEpoch += 1;
+      stateGeneration += 1;
       const epoch = connectEpoch;
       stopPolling();
       clearDialogsAndSensitiveState();
@@ -903,7 +1011,7 @@ if (remoteMode) {
       municipalities = null;
       doctorReport = null;
       doctorRunning = false;
-      clientsConnected = false;
+      clientBusy = false;
       error('');
       showInfo(options.notice || '');
       byId('doctor-text').textContent = 'Kjører forhåndssjekken …';

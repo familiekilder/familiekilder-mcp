@@ -32,10 +32,13 @@
           </p>
           <noscript>
             <section class="card status-card" aria-labelledby="noscript-title">
-              <h2 id="noscript-title">Oppsettet på denne siden krever JavaScript</h2>
+              <h2 id="noscript-title">Oppsettet krever JavaScript</h2>
               <p class="card-lead">
-                Du kan likevel åpne den lokale veiviseren direkte med lenken under, eller kopiere
-                beskjeden til AI-agenten for å starte oppsettet på nytt.
+                Både denne oppsettssiden og den lokale veiviseren krever JavaScript. Slå på
+                JavaScript i nettleseren for å bruke veiviseren (hvis JavaScript bare er blokkert
+                for dette nettstedet, kan du åpne den lokale veiviseren direkte med lenken nederst).
+                Du kan fortsatt kopiere installasjonskommandoen under og sette opp tjenestene fra
+                terminalen.
               </p>
             </section>
           </noscript>
@@ -57,7 +60,7 @@
               </p>
               <p id="status-prompt-help" class="status-hint" hidden>
                 Venter fortsatt på svar fra nettleseren. Se etter en forespørsel om tilgang i
-                adressefeltet, eller bruk direktelenken eller beskjeden til agenten under.
+                adressefeltet, eller bruk direktelenken eller kommandoen under.
               </p>
               <p id="status-denied" class="denied-note" hidden>
                 Nettleseren melder at lokal tilgang er blokkert for denne siden. Du kan likevel åpne
@@ -82,35 +85,83 @@
               profil kan bruke den faste porten.
             </p>
           </section>
-          <section id="agent-section" class="card" aria-labelledby="agent-title">
-            <h2 id="agent-title">Beskjed til AI-agenten</h2>
+          <section id="install-section" class="card" aria-labelledby="install-title">
+            <h2 id="install-title">Installer eller start på denne maskinen</h2>
             <p class="card-lead">
-              Kopier denne beskjeden og send den til agenten din for å åpne det eksisterende
-              oppsettet på nytt. Når oppsettet er startet, kan du koble til på nytt i denne fanen.
+              Kjør kommandoen i terminalen i mappen der du vil ha <code>familiekilder-mcp</code>.
+              Den krever Python 3.11+, laster ned og gjør maskinen klar i
+              <code>familiekilder-mcp/</code>, og starter oppsettet. Er det allerede installert i
+              mappen, starter den bare oppsettet igjen.
             </p>
-            <pre id="agent-message" tabindex="0">Åpne det eksisterende Familiekilder-oppsettet på denne maskinen igjen. Ikke installer på nytt, og ikke oppdater. Kjør i bakgrunnen, og la prosessen stå:
-macOS/Linux: ~/familiekilder-mcp/.private/venv/bin/python -I -m familiekilder setup --no-open
-Windows (PowerShell): &amp; "$HOME\familiekilder-mcp\.private\venv\Scripts\python.exe" -I -m familiekilder setup --no-open
-Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke mappen eller miljøet, spør meg. Skriver kommandoen en annen adresse enn http://127.0.0.1:28417, gi meg den adressen. Foreslå gjerne oppdatering, men vent på svar.</pre>
+            <div
+              id="platform-tabs"
+              class="platform-tabs"
+              role="tablist"
+              aria-label="Operativsystem"
+              hidden
+            >
+              <button
+                id="platform-unix"
+                type="button"
+                role="tab"
+                class="platform-tab active"
+                tabindex="0"
+                aria-selected="true"
+                aria-controls="install-panel-unix"
+              >
+                macOS / Linux
+              </button>
+              <button
+                id="platform-windows"
+                type="button"
+                role="tab"
+                class="platform-tab"
+                tabindex="-1"
+                aria-selected="false"
+                aria-controls="install-panel-windows"
+              >
+                Windows (PowerShell)
+              </button>
+            </div>
+            <div id="install-panel-unix" class="install-panel" role="tabpanel" aria-labelledby="platform-unix">
+              <p class="platform-label">macOS og Linux</p>
+              <pre id="install-command-unix" tabindex="0">s=$(curl -fsSL https://familiekilder.github.io/familiekilder-mcp/install.sh) &amp;&amp; sh -c "$s"</pre>
+            </div>
+            <div id="install-panel-windows" class="install-panel" role="tabpanel" aria-labelledby="platform-windows">
+              <p class="platform-label">Windows (PowerShell)</p>
+              <pre id="install-command-windows" tabindex="0">irm https://familiekilder.github.io/familiekilder-mcp/install.ps1 | iex</pre>
+            </div>
             <div class="actions copy-actions">
-              <button id="copy-message" type="button" class="secondary" hidden>
-                Kopier beskjeden
+              <button id="copy-install" type="button" class="secondary" hidden>
+                Kopier kommandoen
               </button>
               <span
-                id="copy-feedback"
+                id="copy-install-feedback"
                 class="copy-feedback"
                 role="status"
                 aria-live="polite"
                 hidden
               ></span>
             </div>
+            <p class="note install-links">
+              Vil du lese skriptet først eller installere selv?
+              <a id="install-sh-link" href="../install.sh">install.sh</a> ·
+              <a id="install-ps1-link" href="../install.ps1">install.ps1</a> ·
+              <a
+                id="manual-install-link"
+                href="https://github.com/familiekilder/familiekilder-mcp/blob/main/docs/kom-i-gang.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Installer manuelt</a
+              >
+            </p>
           </section>
           <section id="direct-section" class="card" aria-labelledby="direct-title">
             <h2 id="direct-title">Direkte til lokal veiviser</h2>
             <p class="card-lead">
               Åpner den lokale veiviseren direkte i en ny fane, hvis nettleseren blokkerer lokal
-              tilgang fra denne siden. Er veiviseren stoppet, viser nettleseren en feilside. Send da
-              beskjeden over til agenten.
+              tilgang fra denne siden. Er veiviseren stoppet, viser nettleseren en feilside. Kjør da
+              kommandoen over i terminalen.
             </p>
             <p class="card-lead">
               Fikk du en annen adresse i terminalen eller fra agenten, bruk den i stedet for lenken
@@ -132,6 +183,32 @@ Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke ma
               Bruk lenken over for å åpne veiviseren direkte.
             </p>
           </section>
+          <details id="agent-details" class="card secondary-details">
+            <summary>Eller start et eksisterende oppsett med AI-agent</summary>
+            <section id="agent-section" class="details-body" aria-labelledby="agent-title">
+              <h2 id="agent-title">Beskjed til AI-agenten</h2>
+              <p class="card-lead">
+                Kopier denne beskjeden og send den til agenten din for å åpne et eksisterende
+                oppsett på nytt. Når oppsettet er startet, kan du koble til på nytt i denne fanen.
+              </p>
+              <pre id="agent-message" tabindex="0">Åpne det eksisterende Familiekilder-oppsettet på denne maskinen igjen. Ikke installer på nytt, og ikke oppdater. Kjør i bakgrunnen, og la prosessen stå:
+macOS/Linux: ~/familiekilder-mcp/.private/venv/bin/python -I -m familiekilder setup --no-open
+Windows (PowerShell): &amp; "$HOME\familiekilder-mcp\.private\venv\Scripts\python.exe" -I -m familiekilder setup --no-open
+Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke mappen eller miljøet, spør meg. Skriver kommandoen en annen adresse enn http://127.0.0.1:28417, gi meg den adressen. Foreslå gjerne oppdatering, men vent på svar.</pre>
+              <div class="actions copy-actions">
+                <button id="copy-message" type="button" class="secondary" hidden>
+                  Kopier beskjeden
+                </button>
+                <span
+                  id="copy-feedback"
+                  class="copy-feedback"
+                  role="status"
+                  aria-live="polite"
+                  hidden
+                ></span>
+              </div>
+            </section>
+          </details>
         </div>
 
         <div id="wizard-view" class="layout" hidden>
@@ -231,30 +308,87 @@ Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke ma
                 på maskinen.
               </h1>
               <p class="intro">
-                Vi legger til familiekilder-mcp i AI-appene vi finner på maskinen, så du slipper å
-                velge. Andre tilkoblinger beholdes.
+                Her ser du hvilke AI-apper som er funnet på maskinen. Velg selv hvilke du vil koble
+                til familiekilder-mcp, eller fjern koblingen igjen. Andre tilkoblinger beholdes.
               </p>
               <div class="clients">
                 <article class="client" data-client-card="claude">
-                  <span class="client-mark" aria-hidden="true">C</span>
+                  <div class="client-head">
+                    <span class="client-mark" aria-hidden="true">C</span>
+                    <span class="client-detected" id="claude-detected">
+                      <span class="client-dot" aria-hidden="true"></span>
+                      <span class="client-detected-label" id="claude-detected-label"></span>
+                    </span>
+                  </div>
                   <h2>Claude Desktop</h2>
                   <p>Den installerte Claude-appen på Mac, Windows eller Linux.</p>
                   <p class="client-status" id="claude-status"></p>
-                  <button class="secondary connect" data-client="claude" hidden></button>
+                  <div class="client-actions">
+                    <button
+                      type="button"
+                      class="secondary connect"
+                      data-client="claude"
+                      hidden
+                    ></button>
+                    <button
+                      type="button"
+                      class="secondary disconnect"
+                      data-client-remove="claude"
+                      hidden
+                    ></button>
+                  </div>
                 </article>
                 <article class="client" data-client-card="claude-code">
-                  <span class="client-mark" aria-hidden="true">&gt;_</span>
+                  <div class="client-head">
+                    <span class="client-mark" aria-hidden="true">&gt;_</span>
+                    <span class="client-detected" id="claude-code-detected">
+                      <span class="client-dot" aria-hidden="true"></span>
+                      <span class="client-detected-label" id="claude-code-detected-label"></span>
+                    </span>
+                  </div>
                   <h2>Claude Code</h2>
                   <p>Claude i terminalen, i IDE-en eller i en app som bygger på Claude Code.</p>
                   <p class="client-status" id="claude-code-status"></p>
-                  <button class="secondary connect" data-client="claude-code" hidden></button>
+                  <div class="client-actions">
+                    <button
+                      type="button"
+                      class="secondary connect"
+                      data-client="claude-code"
+                      hidden
+                    ></button>
+                    <button
+                      type="button"
+                      class="secondary disconnect"
+                      data-client-remove="claude-code"
+                      hidden
+                    ></button>
+                  </div>
                 </article>
                 <article class="client" data-client-card="codex">
-                  <span class="client-mark" aria-hidden="true">↗</span>
+                  <div class="client-head">
+                    <span class="client-mark" aria-hidden="true">↗</span>
+                    <span class="client-detected" id="codex-detected">
+                      <span class="client-dot" aria-hidden="true"></span>
+                      <span class="client-detected-label" id="codex-detected-label"></span>
+                    </span>
+                  </div>
                   <h2>ChatGPT / Codex</h2>
                   <p>Lokal Codex-kjøring i desktopappen, CLI eller IDE.</p>
                   <p class="client-status" id="codex-status"></p>
-                  <button class="secondary connect" data-client="codex" hidden></button>
+                  <div class="client-actions">
+                    <button
+                      type="button"
+                      class="secondary connect"
+                      data-client="codex"
+                      hidden
+                    ></button>
+                    <button
+                      type="button"
+                      class="secondary disconnect"
+                      data-client-remove="codex"
+                      hidden
+                    ></button>
+                  </div>
                 </article>
               </div>
               <p class="note">

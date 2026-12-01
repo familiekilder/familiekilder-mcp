@@ -28,9 +28,10 @@ kobler siden til automatisk. Innlogging og lagring skjer bare mot den lokale
 prosessen på din egen maskin. Er port `28417` opptatt, velges en ledig port og
 den lokale adressen åpnes direkte.
 
-Veiviseren legger MCP-koblingen inn i Claude Desktop, Claude Code og ChatGPT /
-Codex når den finner dem på maskinen. Kodeagenten trenger ikke redigere
-klientfilene manuelt. Når den lokale MCP-testen er grønn, avslutter du
+I steg 2 velger brukeren **Koble til** på AI-appen familiekilder-mcp skal
+brukes i: Claude Desktop, Claude Code eller ChatGPT / Codex. Veiviseren legger
+da inn MCP-koblingen, så kodeagenten trenger ikke redigere klientfilene manuelt.
+Når den lokale MCP-testen er grønn, avslutter du
 veiviseren med **Avslutt oppsett**, starter AI-klienten på nytt og velger
 familiekilder-mcp i en lokal samtale. I ChatGPT-appen velger du **Codex** og
 **This computer**.

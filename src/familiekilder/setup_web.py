@@ -69,6 +69,7 @@ _API_POST_PATHS = frozenset(
         "/api/token",
         "/api/job",
         "/api/connect",
+        "/api/disconnect",
         "/api/service",
         "/api/browser",
         "/api/close",
@@ -667,7 +668,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise SetupError("Ukjent oppsettshandling.")
                 service.signal(value.get("id"), cancel=value["action"] == "cancel")
             elif path == "/api/connect":
-                service.connect_client(value.get("client"))
+                # A page from before named clients sends {} on entering step 2.
+                # Registration now needs a named client, so that request does nothing.
+                if value != {}:
+                    service.connect_client(value.get("client"))
+            elif path == "/api/disconnect":
+                service.disconnect_client(value.get("client"))
             elif path == "/api/service":
                 service.set_enabled(value.get("source"), value.get("enabled"))
             elif path == "/api/browser":

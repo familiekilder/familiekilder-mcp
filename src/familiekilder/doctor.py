@@ -394,7 +394,7 @@ def _clients(root: Path, home: Path) -> list[dict[str, Any]]:
             )
             row["advice"] = (
                 "Åpne steg 2 i «familiekilder-mcp setup» med samme datarot som du logger inn "
-                "med. Da oppdateres koblingen. Start deretter AI-appen på nytt."
+                "med, og velg «Oppdater kobling». Da oppdateres koblingen. Start deretter AI-appen på nytt."
             )
         else:
             row["status"] = "missing"

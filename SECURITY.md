@@ -92,6 +92,13 @@ Slik er grensen mellom nettleseren, oppsettssiden og den lokale serveren satt:
   `.private/setup-server.json` (port, tilfeldig kjøre-ID, protokoll og
   kodefingeravtrykk) gjør at en ny `setup`-kommando verifiserer og gjenbruker
   en kjørende veiviser for samme datamappe i stedet for å starte en ny.
+- **Installasjonsskript på GitHub Pages.** `install.sh` og `install.ps1`
+  ligger på samme opprinnelse (`https://familiekilder.github.io`), kontrollerer
+  at Python 3.11+ finnes, laster ned kildekoden fra
+  `github.com/familiekilder/familiekilder-mcp` til `./familiekilder-mcp`,
+  avviser symbolske lenker og stier utenfor målmappen ved utpakking, og overlater
+  resten til `scripts/setup.py`. Vil du ikke kjøre et hentet skript, installer
+  manuelt fra nedlastet kildekode.
 - **Delt Pages-opprinnelse.** Alle GitHub Pages-sider under organisasjonen
   `familiekilder` deler opprinnelsen `https://familiekilder.github.io`, som har
   CORS-tilgang til oppsetts-API-et på `127.0.0.1:28417` mens veiviseren kjører.

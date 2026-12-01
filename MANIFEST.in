@@ -7,6 +7,7 @@ include scripts/check-release
 include CHANGELOG.md
 recursive-include docs *.md
 recursive-include pages *.html *.css *.js
+include pages/install.sh pages/install.ps1
 recursive-include tests/support *.py
 recursive-include .github *.yml
 include .dockerignore
