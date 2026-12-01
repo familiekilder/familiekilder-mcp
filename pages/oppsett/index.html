@@ -17,81 +17,37 @@
     <div class="shell">
       <header class="masthead">
         <a class="brand" href="./">familiekilder<span class="brand-suffix">mcp</span></a>
-        <span id="page-label" class="page-label">Fast oppsettsside</span>
         <span id="local-label" class="local-label" hidden
-          ><span class="local-dot" aria-hidden="true"></span> Koblet til denne maskinen</span
+          ><span class="local-dot" aria-hidden="true"></span> Koblet til maskinen</span
         >
       </header>
       <main class="page-main">
         <div id="connect-view" class="connect-content">
-          <p class="eyebrow">Lokalt oppsett</p>
-          <h1>Oppsett for Familiekilder på denne maskinen.</h1>
+          <h1>Sett opp Familiekilder</h1>
           <p class="intro">
-            Veiviseren kjører lokalt på maskinen din og styres direkte fra denne siden. Alle
-            innlogginger lagres bare på din egen maskin.
+            La Claude eller Codex i ChatGPT-appen lese beskjeder fra skole, barnehage og fritid.
+            Innloggingene lagres bare på maskinen din.
+          </p>
+          <p class="notice touch-note">
+            Oppsettet krever en datamaskin med macOS, Windows eller Linux. Åpne denne siden der.
           </p>
           <noscript>
-            <section class="card status-card" aria-labelledby="noscript-title">
-              <h2 id="noscript-title">Oppsettet krever JavaScript</h2>
+            <section class="card" aria-labelledby="noscript-title">
+              <h2 id="noscript-title">Slå på JavaScript</h2>
               <p class="card-lead">
-                Både denne oppsettssiden og den lokale veiviseren krever JavaScript. Slå på
-                JavaScript i nettleseren for å bruke veiviseren (hvis JavaScript bare er blokkert
-                for dette nettstedet, kan du åpne den lokale veiviseren direkte med lenken nederst).
-                Du kan fortsatt kopiere installasjonskommandoen under og sette opp tjenestene fra
-                terminalen.
+                Denne siden trenger JavaScript. Du kan likevel åpne veiviseren direkte med lenken
+                under, eller bruke installasjonskommandoen.
               </p>
             </section>
           </noscript>
-          <section
-            id="check-panel"
-            class="card status-card"
-            data-state="idle"
-            aria-labelledby="status-title"
-            hidden
-          >
-            <div id="status-region" class="status-body" role="status" aria-live="polite">
-              <div class="status-header">
-                <span class="status-dot" aria-hidden="true"></span>
-                <h2 id="status-title">Koble til det lokale oppsettet</h2>
-              </div>
-              <p id="status-detail" class="status-detail">
-                Nettleseren kan spørre om tilgang til apper på denne enheten når du kobler til.
-                Velg Tillat for å bruke veiviseren direkte her.
-              </p>
-              <p id="status-prompt-help" class="status-hint" hidden>
-                Venter fortsatt på svar fra nettleseren. Se etter en forespørsel om tilgang i
-                adressefeltet, eller bruk direktelenken eller kommandoen under.
-              </p>
-              <p id="status-denied" class="denied-note" hidden>
-                Nettleseren melder at lokal tilgang er blokkert for denne siden. Du kan likevel åpne
-                veiviseren direkte med lenken under, eller endre tillatelsen i nettleseren og prøve
-                igjen.
-              </p>
-            </div>
-            <div class="actions status-actions">
-              <a
-                id="continue-link"
-                class="primary action-link"
-                href="http://127.0.0.1:28417/"
-                target="_blank"
-                rel="noopener noreferrer"
-                hidden
-                >Åpne lokal veiviser</a
-              >
-              <button id="check-button" type="button" class="primary">Koble til oppsettet</button>
-            </div>
-            <p id="other-address-note" class="address-note" hidden>
-              Fikk du en annen adresse i terminalen eller fra agenten, bruk den i stedet. En annen
-              profil kan bruke den faste porten.
-            </p>
-          </section>
           <section id="install-section" class="card" aria-labelledby="install-title">
-            <h2 id="install-title">Installer eller start på denne maskinen</h2>
+            <div class="status-header">
+              <span class="step-badge" aria-hidden="true">1</span>
+              <h2 id="install-title">Installer og start</h2>
+            </div>
             <p class="card-lead">
-              Kjør kommandoen i terminalen i mappen der du vil ha <code>familiekilder-mcp</code>.
-              Den krever Python 3.11+, laster ned og gjør maskinen klar i
-              <code>familiekilder-mcp/</code>, og starter oppsettet. Er det allerede installert i
-              mappen, starter den bare oppsettet igjen.
+              Lim inn kommandoen i Terminal eller PowerShell og trykk Enter. Den installerer i
+              mappen <code>familiekilder-mcp</code> og åpner denne siden igjen. Krever Python 3.11+.
             </p>
             <div
               id="platform-tabs"
@@ -123,18 +79,26 @@
                 Windows (PowerShell)
               </button>
             </div>
-            <div id="install-panel-unix" class="install-panel" role="tabpanel" aria-labelledby="platform-unix">
+            <div
+              id="install-panel-unix"
+              class="install-panel"
+              role="tabpanel"
+              aria-labelledby="platform-unix"
+            >
               <p class="platform-label">macOS og Linux</p>
               <pre id="install-command-unix" tabindex="0">s=$(curl -fsSL https://familiekilder.github.io/familiekilder-mcp/install.sh) &amp;&amp; sh -c "$s"</pre>
             </div>
-            <div id="install-panel-windows" class="install-panel" role="tabpanel" aria-labelledby="platform-windows">
+            <div
+              id="install-panel-windows"
+              class="install-panel"
+              role="tabpanel"
+              aria-labelledby="platform-windows"
+            >
               <p class="platform-label">Windows (PowerShell)</p>
               <pre id="install-command-windows" tabindex="0">irm https://familiekilder.github.io/familiekilder-mcp/install.ps1 | iex</pre>
             </div>
             <div class="actions copy-actions">
-              <button id="copy-install" type="button" class="secondary" hidden>
-                Kopier kommandoen
-              </button>
+              <button id="copy-install" type="button" class="secondary" hidden>Kopier</button>
               <span
                 id="copy-install-feedback"
                 class="copy-feedback"
@@ -143,62 +107,81 @@
                 hidden
               ></span>
             </div>
-            <p class="note install-links">
-              Vil du lese skriptet først eller installere selv?
-              <a id="install-sh-link" href="../install.sh">install.sh</a> ·
-              <a id="install-ps1-link" href="../install.ps1">install.ps1</a> ·
-              <a
-                id="manual-install-link"
-                href="https://github.com/familiekilder/familiekilder-mcp/blob/main/docs/kom-i-gang.md"
-                target="_blank"
-                rel="noopener noreferrer"
-                >Installer manuelt</a
-              >
-            </p>
           </section>
-          <section id="direct-section" class="card" aria-labelledby="direct-title">
-            <h2 id="direct-title">Direkte til lokal veiviser</h2>
-            <p class="card-lead">
-              Åpner den lokale veiviseren direkte i en ny fane, hvis nettleseren blokkerer lokal
-              tilgang fra denne siden. Er veiviseren stoppet, viser nettleseren en feilside. Kjør da
-              kommandoen over i terminalen.
-            </p>
-            <p class="card-lead">
-              Fikk du en annen adresse i terminalen eller fra agenten, bruk den i stedet for lenken
-              under. En annen profil kan bruke den faste porten.
-            </p>
-            <div class="actions">
+          <section
+            id="check-panel"
+            class="card status-card"
+            data-state="idle"
+            aria-labelledby="status-title"
+            hidden
+          >
+            <div id="status-region" class="status-body" role="status" aria-live="polite">
+              <div class="status-header">
+                <span class="status-dot step-badge" aria-hidden="true">2</span>
+                <h2 id="status-title">Koble til veiviseren</h2>
+              </div>
+              <p id="status-detail" class="status-detail">
+                Når kommandoen har åpnet denne siden, kan du koble til. Velg Tillat hvis nettleseren
+                spør om tilgang til lokale apper.
+              </p>
+              <p id="status-prompt-help" class="status-hint" hidden>
+                Venter på svar fra nettleseren. Se i adressefeltet, eller åpne veiviseren direkte
+                under.
+              </p>
+              <p id="status-denied" class="denied-note" hidden>
+                Nettleseren har blokkert lokal tilgang. Velg Åpne lokal veiviser, eller endre
+                tillatelsen og prøv igjen.
+              </p>
+            </div>
+            <div class="actions status-actions">
               <a
-                id="direct-link"
-                class="secondary action-link"
+                id="continue-link"
+                class="primary action-link"
                 href="http://127.0.0.1:28417/"
                 target="_blank"
                 rel="noopener noreferrer"
-                >Åpne veiviseren direkte</a
+                hidden
+                >Åpne lokal veiviser</a
               >
+              <button id="check-button" type="button" class="primary">Koble til</button>
             </div>
-            <!-- Documented, untested: Safari blocks HTTPS-to-loopback fetch (WebKit bug 171934). -->
-            <p class="note">
-              Bruker du Safari, blokkerer nettleseren tilkobling til lokal port fra denne siden.
-              Bruk lenken over for å åpne veiviseren direkte.
+            <p id="other-address-note" class="address-note" hidden>
+              Fikk du en annen adresse i terminalen, bruk den i stedet.
             </p>
           </section>
-          <details id="agent-details" class="card secondary-details">
-            <summary>Eller start et eksisterende oppsett med AI-agent</summary>
-            <section id="agent-section" class="details-body" aria-labelledby="agent-title">
-              <h2 id="agent-title">Beskjed til AI-agenten</h2>
-              <p class="card-lead">
-                Kopier denne beskjeden og send den til agenten din for å åpne et eksisterende
-                oppsett på nytt. Når oppsettet er startet, kan du koble til på nytt i denne fanen.
-              </p>
+          <p class="fine-print install-links">
+            Les skriptet først:
+            <a id="install-sh-link" href="../install.sh">install.sh</a> ·
+            <a id="install-ps1-link" href="../install.ps1">install.ps1</a> ·
+            <a
+              id="manual-install-link"
+              href="https://github.com/familiekilder/familiekilder-mcp/blob/main/docs/kom-i-gang.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              >installer manuelt</a
+            >
+          </p>
+          <!-- Documented, untested: Safari blocks HTTPS-to-loopback fetch (WebKit bug 171934). -->
+          <p id="direct-section" class="fine-print">
+            Bruker du Safari, eller kobler ikke siden til?
+            <a
+              id="direct-link"
+              href="http://127.0.0.1:28417/"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Åpne veiviseren direkte</a
+            >. Fikk du en annen adresse i terminalen, bruk den i stedet.
+          </p>
+          <details id="agent-details" class="secondary-details">
+            <summary>Har du installert før? Be AI-agenten starte veiviseren</summary>
+            <section id="agent-section" class="details-body" aria-label="Beskjed til AI-agenten">
+              <p>Send beskjeden til agenten, og koble til igjen når veiviseren kjører.</p>
               <pre id="agent-message" tabindex="0">Åpne det eksisterende Familiekilder-oppsettet på denne maskinen igjen. Ikke installer på nytt, og ikke oppdater. Kjør i bakgrunnen, og la prosessen stå:
 macOS/Linux: ~/familiekilder-mcp/.private/venv/bin/python -I -m familiekilder setup --no-open
 Windows (PowerShell): &amp; "$HOME\familiekilder-mcp\.private\venv\Scripts\python.exe" -I -m familiekilder setup --no-open
 Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke mappen eller miljøet, spør meg. Skriver kommandoen en annen adresse enn http://127.0.0.1:28417, gi meg den adressen. Foreslå gjerne oppdatering, men vent på svar.</pre>
               <div class="actions copy-actions">
-                <button id="copy-message" type="button" class="secondary" hidden>
-                  Kopier beskjeden
-                </button>
+                <button id="copy-message" type="button" class="secondary" hidden>Kopier</button>
                 <span
                   id="copy-feedback"
                   class="copy-feedback"
@@ -213,63 +196,57 @@ Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke ma
 
         <div id="wizard-view" class="layout" hidden>
           <aside class="sidebar">
-            <nav aria-label="Steg i oppsettet">
+            <nav aria-label="Steg i veiviseren">
               <ol class="steps">
                 <li>
                   <button class="step active" data-step="1" aria-current="step">
-                    <span>1</span>Tjenestene dine
+                    <span>1</span>Tjenester
                   </button>
                 </li>
                 <li>
-                  <button class="step" data-step="2"><span>2</span>AI-assistenten</button>
+                  <button class="step" data-step="2"><span>2</span>AI-apper</button>
                 </li>
                 <li>
-                  <button class="step" data-step="3"><span>3</span>Prøv forbindelsen</button>
+                  <button class="step" data-step="3"><span>3</span>Test</button>
                 </li>
               </ol>
             </nav>
             <p class="sidebar-note">
               Du logger inn selv.<br />
-              Assistenten får bare lese.
+              AI-appen får bare lese.
             </p>
-            <button id="close" class="text-button">Avslutt oppsett</button>
+            <button id="close" class="text-button">Avslutt</button>
           </aside>
           <div id="main">
             <div id="error" class="notice error" role="alert" hidden></div>
             <div id="info" class="notice" role="status" hidden></div>
             <div id="job" class="notice job" role="status" aria-live="polite" hidden>
               <p id="job-message"></p>
-              <div class="actions">
+              <div id="job-actions" class="actions">
                 <button id="continue-job" class="primary" hidden>Jeg er logget inn</button>
                 <button id="cancel-job" class="secondary">Avbryt</button>
               </div>
             </div>
             <section id="step-1" aria-labelledby="title-1">
-              <p class="eyebrow">Lokalt oppsett</p>
-              <h1 id="title-1" tabindex="-1">
-                Koble til tjenestene<br />
-                du bruker.
-              </h1>
+              <h1 id="title-1" tabindex="-1">Koble til tjenester</h1>
               <p class="intro">
-                Velg én eller flere. Innloggingen åpnes i et eget nettleservindu, og lagres på denne
-                maskinen.
+                Innloggingen åpnes i et eget nettleservindu og lagres på maskinen din.
               </p>
+              <div id="services" class="services" aria-label="Tjenester">
+                <p>Laster tjenester …</p>
+              </div>
               <div class="login-browser">
                 <label for="login-browser">Nettleser for innlogging</label>
                 <select id="login-browser"></select>
                 <p id="login-browser-status" class="muted"></p>
                 <ul id="login-browser-rejected" class="rejected-browsers" hidden></ul>
               </div>
-              <div id="services" class="services" aria-label="Tjenester">
-                <p>Laster tilkoblinger …</p>
-              </div>
               <details class="requirements">
-                <summary>Hva trenger jeg på maskinen?</summary>
+                <summary>Krav og forhåndssjekk</summary>
                 <ul id="dependencies"></ul>
                 <p>
-                  Innloggingen åpnes i Brave, Google Chrome eller Microsoft Edge. Bruk en nettleser
-                  installert fra leverandøren, for alle brukere på maskinen. PDF og Word er
-                  valgfrie tillegg for vedlegg.
+                  Innlogging krever Brave, Google Chrome eller Microsoft Edge, installert fra
+                  leverandøren for alle brukere. PDF og Word er valgfritt for vedlegg.
                 </p>
                 <p>
                   <a href="https://brave.com/download/" target="_blank" rel="noreferrer">Brave</a>
@@ -285,43 +262,38 @@ Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke ma
                 <section class="doctor" aria-labelledby="doctor-title">
                   <h2 id="doctor-title">Forhåndssjekk</h2>
                   <p>
-                    Sjekken ser på nettlesere, passordlagring, datamappen og AI-klientene, uten å
-                    logge inn. Rapporten har ingen passord, tokens eller brukernavn, og kan limes
-                    inn i en feilmelding. Det samme får du med <code>familiekilder-mcp doctor</code>.
+                    Sjekker nettlesere, passordlagring, datamappen og AI-apper uten å logge inn.
+                    Rapporten inneholder ingen passord, tokens eller brukernavn, og kan deles ved
+                    feilsøking.
                   </p>
-                  <pre id="doctor-text" tabindex="0">Kjører forhåndssjekken …</pre>
+                  <pre id="doctor-text" tabindex="0">Sjekker maskinen …</pre>
                   <div class="actions">
-                    <button id="doctor-copy" class="secondary" disabled>Kopier rapporten</button
+                    <button id="doctor-copy" class="secondary" disabled>Kopier</button
                     ><button id="doctor-run" class="text-button">Kjør på nytt</button>
                   </div>
                 </section>
               </details>
               <div class="footer">
                 <span id="connected-count" class="muted"></span
-                ><button class="primary next" data-next="2">Fortsett til AI-assistent</button>
+                ><button class="primary next" data-next="2">Neste</button>
               </div>
             </section>
             <section id="step-2" aria-labelledby="title-2" hidden>
-              <p class="eyebrow">Bruk din egen assistent</p>
-              <h1 id="title-2" tabindex="-1">
-                AI-appene<br />
-                på maskinen.
-              </h1>
+              <h1 id="title-2" tabindex="-1">Koble til AI-apper</h1>
               <p class="intro">
-                Her ser du hvilke AI-apper som er funnet på maskinen. Velg selv hvilke du vil koble
-                til familiekilder-mcp, eller fjern koblingen igjen. Andre tilkoblinger beholdes.
+                Velg hvilke AI-apper som skal få lese beskjedene. Det appen leser, kan sendes til
+                AI-leverandøren. Koblingen virker ikke i nett- eller mobilchat.
               </p>
               <div class="clients">
                 <article class="client" data-client-card="claude">
                   <div class="client-head">
-                    <span class="client-mark" aria-hidden="true">C</span>
                     <span class="client-detected" id="claude-detected">
                       <span class="client-dot" aria-hidden="true"></span>
                       <span class="client-detected-label" id="claude-detected-label"></span>
                     </span>
                   </div>
                   <h2>Claude Desktop</h2>
-                  <p>Den installerte Claude-appen på Mac, Windows eller Linux.</p>
+                  <p>Claude-appen på datamaskinen.</p>
                   <p class="client-status" id="claude-status"></p>
                   <div class="client-actions">
                     <button
@@ -332,7 +304,7 @@ Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke ma
                     ></button>
                     <button
                       type="button"
-                      class="secondary disconnect"
+                      class="text-button disconnect"
                       data-client-remove="claude"
                       hidden
                     ></button>
@@ -340,14 +312,13 @@ Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke ma
                 </article>
                 <article class="client" data-client-card="claude-code">
                   <div class="client-head">
-                    <span class="client-mark" aria-hidden="true">&gt;_</span>
                     <span class="client-detected" id="claude-code-detected">
                       <span class="client-dot" aria-hidden="true"></span>
                       <span class="client-detected-label" id="claude-code-detected-label"></span>
                     </span>
                   </div>
                   <h2>Claude Code</h2>
-                  <p>Claude i terminalen, i IDE-en eller i en app som bygger på Claude Code.</p>
+                  <p>Claude i terminalen eller i kodeeditoren.</p>
                   <p class="client-status" id="claude-code-status"></p>
                   <div class="client-actions">
                     <button
@@ -358,7 +329,7 @@ Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke ma
                     ></button>
                     <button
                       type="button"
-                      class="secondary disconnect"
+                      class="text-button disconnect"
                       data-client-remove="claude-code"
                       hidden
                     ></button>
@@ -366,14 +337,16 @@ Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke ma
                 </article>
                 <article class="client" data-client-card="codex">
                   <div class="client-head">
-                    <span class="client-mark" aria-hidden="true">↗</span>
                     <span class="client-detected" id="codex-detected">
                       <span class="client-dot" aria-hidden="true"></span>
                       <span class="client-detected-label" id="codex-detected-label"></span>
                     </span>
                   </div>
                   <h2>ChatGPT / Codex</h2>
-                  <p>Lokal Codex-kjøring i desktopappen, CLI eller IDE.</p>
+                  <p>
+                    Velg Codex og This computer i ChatGPT-appen. Virker også i terminal og
+                    kodeeditor.
+                  </p>
                   <p class="client-status" id="codex-status"></p>
                   <div class="client-actions">
                     <button
@@ -384,81 +357,67 @@ Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke ma
                     ></button>
                     <button
                       type="button"
-                      class="secondary disconnect"
+                      class="text-button disconnect"
                       data-client-remove="codex"
                       hidden
                     ></button>
                   </div>
                 </article>
               </div>
-              <p class="note">
-                Vanlig nett- og mobilchat kan ikke nå denne lokale koblingen direkte. Innhold
-                assistenten leser, kan sendes til AI-leverandøren du bruker.
-              </p>
               <div class="footer">
                 <button class="text-button next" data-next="1">Tilbake</button
-                ><button class="primary next" data-next="3">Fortsett til test</button>
+                ><button class="primary next" data-next="3">Neste</button>
               </div>
             </section>
             <section id="step-3" aria-labelledby="title-3" hidden>
-              <p class="eyebrow">Siste steg</p>
-              <h1 id="title-3" tabindex="-1">Prøv forbindelsen.</h1>
+              <h1 id="title-3" tabindex="-1">Test forbindelsen</h1>
               <p class="intro">
-                Testen starter MCP-serveren og kontrollerer at den svarer med leseverktøy. Den
-                henter ingen beskjeder.
+                Sjekker at den lokale serveren svarer med leseverktøy. Ingen beskjeder blir hentet.
               </p>
-              <button id="test" class="primary">Test forbindelsen</button>
+              <button id="test" class="primary">Kjør test</button>
               <div id="test-result" class="success-panel" hidden>
-                <h2>Forbindelsen virker.</h2>
-                <p>
-                  Start AI-appen på nytt, eller åpne en ny samtale i Claude Code, og velg
-                  familiekilder-mcp i en lokal samtale.
-                </p>
-                <blockquote>
-                  Les de nye beskjedene. Forklar på språket mitt hva jeg må gjøre, og hvilke frister
-                  som gjelder.
-                </blockquote>
-                <p>
-                  Du kan avslutte oppsettet nå. AI-klienten starter MCP-serveren når den trenger
-                  den.
-                </p>
+                <h2>Den lokale serveren svarer</h2>
+                <p id="test-missing" class="notice" role="status" hidden></p>
+                <button id="test-fix" type="button" class="primary" hidden></button>
+                <div id="test-next">
+                  <p>Start AI-appen på nytt og spør den om beskjedene dine. Eksempel:</p>
+                  <blockquote>
+                    Les de nye beskjedene. Fortell på språket mitt hva jeg må gjøre, og hvilke frister
+                    som gjelder.
+                  </blockquote>
+                  <p>Du kan avslutte veiviseren nå. AI-appen starter koblingen selv ved behov.</p>
+                </div>
               </div>
               <div class="footer">
                 <button class="text-button next" data-next="2">Tilbake</button
-                ><button id="finish" class="secondary">Avslutt oppsett</button>
+                ><button id="finish" class="secondary">Avslutt</button>
               </div>
             </section>
           </div>
         </div>
 
         <section id="closed-view" class="connect-content" aria-labelledby="closed-title" hidden>
-          <p class="eyebrow">Lokalt oppsett</p>
-          <h1 id="closed-title" tabindex="-1">Oppsettet er avsluttet.</h1>
-          <p class="intro">
-            Du kan lukke fanen. AI-klienten starter MCP-serveren når du bruker den.
-          </p>
+          <h1 id="closed-title" tabindex="-1">Veiviseren er avsluttet</h1>
+          <p class="intro">Du kan lukke fanen. Det du har satt opp, er lagret.</p>
           <div class="card">
             <p class="card-lead">
-              Vil du åpne oppsettet igjen senere, starter du den lokale veiviseren på maskinen og
-              kobler til på nytt her.
+              Start veiviseren på maskinen igjen hvis du vil endre noe senere.
             </p>
             <div class="actions">
-              <button id="reopen-button" type="button" class="secondary">
-                Åpne oppsettet igjen
-              </button>
+              <button id="reopen-button" type="button" class="secondary">Koble til igjen</button>
             </div>
           </div>
         </section>
       </main>
       <footer class="page-footer">
         <span id="version">familiekilder-mcp</span><span id="data-root"></span
-        ><span>Innlogging lokalt. Bare lesing.</span>
+        ><span>Innlogginger lagres lokalt. Bare lesing.</span>
       </footer>
     </div>
     <dialog id="login-dialog" aria-labelledby="login-title">
       <form id="login-form">
         <h2 id="login-title">Koble til tjenesten</h2>
-        <p>Innloggingen skjer i nettleseren. BankID og telefonbekreftelser gjør du selv.</p>
+        <p>Du logger inn i et eget nettleservindu. BankID godkjenner du selv.</p>
         <div id="municipality-field" class="field" hidden>
           <label for="municipality">Kommune</label>
           <input
@@ -469,59 +428,56 @@ Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke ma
           />
           <datalist id="municipalities"></datalist>
           <p id="municipality-hint">
-            Skriv navnet på kommunen eller den som driver barnehagen, og velg fra listen.
+            Skriv inn kommunen eller barnehageeieren og velg fra listen.
           </p>
           <p id="municipality-warning" class="field-warning" hidden>
-            Bytter du kommune, logges du ut av Flyt med en gang. Det gjelder også om du avbryter
-            den nye innloggingen.
+            Bytter du kommune, logges du ut av Flyt med en gang, også om du avbryter.
           </p>
         </div>
         <p id="renewal-warning" class="field-warning" hidden>
-          Tjenesten har fått et nytt innebygd appoppsett. Det tas i bruk nå, og da logges du ut av
-          tjenesten med en gang. Det gjelder også om du avbryter den nye innloggingen.
+          Tjenesten har fått nytt appoppsett. Du logges ut med en gang for å ta det i bruk, også om
+          du avbryter.
         </p>
         <p id="login-error" class="field-error" role="alert" hidden></p>
         <label id="consent-label" class="checkbox"
-          ><input id="consent" type="checkbox" />Jeg ønsker å bruke denne uoffisielle koblingen. Den
-          lokale innloggingen kan gi mer tilgang enn dette verktøyet bruker.</label
+          ><input id="consent" type="checkbox" />Jeg vil bruke denne uoffisielle koblingen.
+          Innloggingen kan gi mer tilgang enn verktøyet bruker.</label
         >
         <label id="replace-label" class="checkbox" hidden
           ><input id="replace" type="checkbox" />Erstatt den eksisterende innloggingen<span
             id="replace-when"
           >
-            hvis den nye innloggingen lykkes</span
+            hvis den nye lykkes</span
           >.</label
         >
         <div class="actions">
-          <button type="button" id="dismiss-login" class="secondary">Tilbake</button
-          ><button type="submit" class="primary">Åpne innlogging</button>
+          <button type="button" id="dismiss-login" class="secondary">Avbryt</button
+          ><button type="submit" class="primary">Logg inn</button>
         </div>
       </form>
     </dialog>
     <dialog id="token-dialog" aria-labelledby="token-title">
       <form id="token-form">
         <h2 id="token-title">Koble til med token</h2>
-        <p>Tjenesten kobles til med et personlig tilgangstoken som du lager selv.</p>
+        <p>Lag et personlig tilgangstoken hos Hoopit og lim det inn under.</p>
         <a
           id="token-page"
           class="secondary token-page"
           href="https://id.hoopit.io/security/access-tokens/"
           target="_blank"
           rel="noreferrer"
-          >Åpne tokensiden hos Hoopit</a
+          >Åpne tokensiden</a
         >
         <ol class="token-steps">
-          <li>Logg inn hos Hoopit på siden som åpnes.</li>
+          <li>Logg inn hos Hoopit.</li>
           <li>Skriv «familiekilder» i «Navn».</li>
           <li>
             Under «Dine» krysser du av for «Se aktivitetene og invitasjonene dine, og barnas»,
             «Svare på invitasjoner for deg selv og barna dine» og «Se innlegg og kommentarer i
-            gruppene dine». Boksene under «Som administrator» trengs ikke.
+            gruppene dine». Hopp over «Som administrator».
           </li>
-          <li>
-            Velg hvor lenge tokenet skal virke i «Utløper om». Når det har utløpt, lager du et nytt.
-          </li>
-          <li>Trykk «Opprett et token», og kopier tokenet. Det vises bare én gang.</li>
+          <li>Velg varighet under «Utløper om».</li>
+          <li>Velg «Opprett et token» og kopier det. Tokenet vises bare én gang.</li>
           <li>Lim det inn her.</li>
         </ol>
         <div class="field">
@@ -536,11 +492,11 @@ Brukte vi --root eller --profile sist, sett det samme før setup. Finnes ikke ma
         </div>
         <p id="token-error" class="field-error" role="status" aria-live="polite" hidden></p>
         <label id="token-replace-label" class="checkbox" hidden
-          ><input id="token-replace" type="checkbox" />Erstatt tokenet som er lagret.</label
+          ><input id="token-replace" type="checkbox" />Erstatt lagret token.</label
         >
         <div class="actions">
-          <button type="button" id="dismiss-token" class="secondary">Tilbake</button
-          ><button type="submit" id="token-submit" class="primary">Kontroller og lagre</button>
+          <button type="button" id="dismiss-token" class="secondary">Avbryt</button
+          ><button type="submit" id="token-submit" class="primary">Lagre</button>
         </div>
       </form>
     </dialog>

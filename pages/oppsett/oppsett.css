@@ -1,81 +1,50 @@
-.page-label {
-  font-size: 13px;
-  color: var(--muted);
-  white-space: nowrap;
-}
+/* The hosted setup page around the shared wizard: connect, install, reopen. */
 
 .connect-content {
-  max-width: 732px;
-  padding: 46px 0 56px;
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 56px 0 64px;
 }
 
 .card {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 24px 26px;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
+  padding: 20px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
 }
 
 .card-lead {
   margin: 0 0 16px;
-  color: var(--muted);
-  font-size: 14px;
+  color: var(--muted-foreground);
 }
 
-.status-card {
-  border-radius: 8px;
-  border-left: 4px solid var(--blue);
-}
-
-.status-card[data-state='checking'] {
-  background: var(--blue-soft);
-  border-color: var(--blue-soft-border);
-  border-left-color: var(--blue);
-}
-
-.status-card[data-state='contact'],
-.status-card[data-state='connected'] {
-  border-left-color: var(--green);
-}
-
-.status-card[data-state='incompatible'] {
-  border-left-color: var(--blue);
-}
-
-.status-card[data-state='no-contact'],
-.status-card[data-state='embedded'] {
-  border-left-color: var(--danger);
-}
-
+/* Connection status */
 .status-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .status-header h2 {
   margin: 0;
 }
 
-.status-card[data-state='contact'] .status-header h2,
-.status-card[data-state='connected'] .status-header h2 {
-  color: var(--green);
-}
-
-.status-card[data-state='no-contact'] .status-header h2,
-.status-card[data-state='embedded'] .status-header h2 {
-  color: var(--danger);
-}
-
-.status-dot {
-  width: 9px;
-  height: 9px;
-  margin-top: 7px;
+/* Step number; on the connect card it also shows the state. */
+.step-badge {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--blue);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .status-card[data-state='checking'] .status-dot {
@@ -84,12 +53,14 @@
 
 .status-card[data-state='contact'] .status-dot,
 .status-card[data-state='connected'] .status-dot {
-  background: var(--green);
+  background: var(--success);
+  color: var(--background);
 }
 
 .status-card[data-state='no-contact'] .status-dot,
 .status-card[data-state='embedded'] .status-dot {
-  background: var(--danger);
+  background: var(--destructive);
+  color: var(--background);
 }
 
 @keyframes pulse {
@@ -104,146 +75,166 @@
 
 .status-detail {
   margin: 0;
-  color: var(--muted);
-  font-size: 14px;
+  color: var(--muted-foreground);
 }
 
-.status-hint {
+.status-hint,
+.denied-note {
   margin: 12px 0 0;
-  padding: 12px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  border: 1px solid var(--blue-soft-border);
-  background: var(--paper);
-  color: var(--ink);
-  font-size: 14px;
+  background: var(--muted);
 }
 
 .denied-note {
-  margin: 12px 0 0;
-  padding: 12px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--danger-border);
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-size: 14px;
+  border-color: var(--destructive-border);
+  background: var(--destructive-soft);
+  color: var(--destructive);
 }
 
 .status-actions {
-  margin-top: 18px;
+  margin-top: 16px;
 }
 
 .address-note {
-  margin: 14px 0 0;
-  color: var(--muted);
+  margin: 12px 0 0;
   font-size: 13px;
+  color: var(--muted-foreground);
 }
 
-.connect-content .actions {
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.action-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  text-decoration: none;
-}
-
+/* Install command */
 .connect-content pre {
-  margin: 0 0 16px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--code-bg);
-  color: var(--ink);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--muted);
+  color: var(--foreground);
+  font-family: var(--font-mono);
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.copy-feedback {
-  font-size: 13px;
-  color: var(--green);
+.copy-actions {
+  margin-top: 12px;
 }
 
+.copy-feedback {
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+/* shadcn Tabs */
 .platform-tabs {
   display: inline-flex;
-  gap: 6px;
+  gap: 2px;
   margin-bottom: 12px;
-  padding: 4px;
-  border: 1px solid var(--line);
+  padding: 3px;
   border-radius: 8px;
-  background: var(--code-bg);
+  background: var(--muted);
 }
 
 .platform-tab {
   border: 0;
   border-radius: 6px;
-  padding: 6px 12px;
+  padding: 5px 12px;
   background: transparent;
-  color: var(--muted);
+  color: var(--muted-foreground);
   font-size: 13px;
   font-weight: 500;
 }
 
 .platform-tab:hover {
-  color: var(--ink);
+  color: var(--foreground);
 }
 
 .platform-tab.active {
-  background: var(--paper);
-  color: var(--ink);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
 }
 
 .platform-label {
   margin: 0 0 6px;
   font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.install-panel + .install-panel {
+  margin-top: 12px;
 }
 
 #install-section[data-tabs='ready'] .platform-label {
   display: none;
 }
 
-.install-links {
-  margin: 14px 0 0;
+#install-section[data-tabs='ready'] .install-panel + .install-panel {
+  margin-top: 0;
+}
+
+/* Setup happens on a computer; say so on phones and tablets. */
+.touch-note {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .touch-note {
+    display: block;
+    background: var(--muted);
+  }
+}
+
+/* Small print under the cards */
+.fine-print {
+  margin: 0 0 8px;
   font-size: 13px;
-  color: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.fine-print a {
+  color: var(--muted-foreground);
+}
+
+.fine-print a:hover {
+  color: var(--foreground);
 }
 
 .secondary-details {
-  padding: 18px 26px;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
 
 .secondary-details > summary {
-  cursor: pointer;
-  font-weight: 600;
-  font-size: 14px;
-  color: var(--ink);
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.secondary-details > summary:hover {
+  color: var(--foreground);
 }
 
 .secondary-details .details-body {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
+  margin-top: 12px;
 }
 
-.secondary-details .details-body h2 {
-  margin-top: 0;
+.secondary-details .details-body p {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--muted-foreground);
 }
 
 @media (max-width: 640px) {
   .connect-content {
-    padding: 28px 0 40px;
+    padding: 32px 0 40px;
   }
 
   .card {
-    padding: 20px 18px;
+    padding: 16px;
   }
 }
 

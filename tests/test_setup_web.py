@@ -1649,9 +1649,11 @@ function makeNode(tag, id) {
     children: [],
     options: [],
     _text: '',
+    attributes: new Map(),
     classList: { toggle() {} },
-    setAttribute() {},
-    removeAttribute() {},
+    setAttribute(name, value) { this.attributes.set(name, String(value)); },
+    getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; },
+    removeAttribute(name) { this.attributes.delete(name); },
     focus() { this.focused = true; },
     showModal() { this.open = true; },
     close() { this.open = false; },
@@ -1847,33 +1849,64 @@ const okState = (
   assert.equal(byId('claude-code-detected-label').textContent, 'Funnet');
   assert.equal(queryNode('[data-client="claude-code"]').hidden, false);
   assert.equal(queryNode('[data-client="claude-code"]').textContent, 'Koble til');
+  assert.equal(queryNode('[data-client="claude-code"]').getAttribute('aria-label'), 'Koble til Claude Code');
   assert.equal(queryNode('[data-client-remove="claude-code"]').hidden, true);
 
   assert.equal(queryNode('[data-client-card="codex"]').dataset.detected, 'true');
-  assert.equal(byId('codex-status').textContent, 'Koblet til.');
+  assert.equal(byId('codex-status').textContent, 'Koblet til');
   assert.equal(queryNode('[data-client="codex"]').hidden, true);
   assert.equal(queryNode('[data-client-remove="codex"]').hidden, false);
-  assert.equal(queryNode('[data-client-remove="codex"]').textContent, 'Fjern kobling');
+  assert.equal(queryNode('[data-client-remove="codex"]').textContent, 'Koble fra');
+  assert.equal(queryNode('[data-client-remove="codex"]').getAttribute('aria-label'), 'Koble fra ChatGPT / Codex');
 
-  // Registered for another installation shows both update and remove buttons.
+  // Registered for another installation offers only the switch; removing would delete that entry.
   context.render(okState('~/profil-a', [
     { id: 'codex', detected: true, present: true, registered: true, configured: false, error: false },
   ]));
-  assert.equal(byId('codex-status').textContent, 'Koblet til en annen installasjon.');
+  assert.equal(byId('codex-status').textContent, 'Koblet til en annen installasjon');
   assert.equal(queryNode('[data-client="codex"]').hidden, false);
-  assert.equal(queryNode('[data-client="codex"]').textContent, 'Oppdater kobling');
-  assert.equal(queryNode('[data-client-remove="codex"]').hidden, false);
-  assert.equal(queryNode('[data-client-remove="codex"]').textContent, 'Fjern kobling');
+  assert.equal(queryNode('[data-client="codex"]').textContent, 'Bytt til denne');
+  assert.equal(queryNode('[data-client="codex"]').getAttribute('aria-label'), 'Bytt til denne: ChatGPT / Codex');
+  assert.equal(queryNode('[data-client-remove="codex"]').hidden, true);
+
+  // Error state keeps visible label at the start of aria-label (WCAG 2.5.3).
+  context.render(okState('~/profil-a', [
+    { id: 'codex', detected: true, present: true, registered: false, configured: false, error: true },
+  ]));
+  assert.equal(queryNode('[data-client="codex"]').textContent, 'Prøv igjen');
+  assert.equal(queryNode('[data-client="codex"]').getAttribute('aria-label'), 'Prøv igjen: ChatGPT / Codex');
+
+  // Finished check announces once per job id in #info without repeating on subsequent polls.
+  const doneCheckState = {
+    ...okState('~/profil-a'),
+    tested: true,
+    job: { id: 'check-1', source: '', phase: 'done', message: 'OK' },
+  };
+  context.render(doneCheckState);
+  assert.equal(byId('job').hidden, true);
+  assert.equal(byId('info').textContent, 'Testen er ferdig.');
+  assert.equal(byId('info').hidden, false);
+  context.showInfo('');
+  context.render(doneCheckState);
+  assert.equal(byId('info').textContent, '');
+  assert.equal(byId('info').hidden, true);
+  context.render({
+    ...doneCheckState,
+    job: { id: 'check-2', source: '', phase: 'done', message: 'OK' },
+  });
+  assert.equal(byId('info').textContent, 'Testen er ferdig.');
+  assert.equal(byId('info').hidden, false);
+  context.showInfo('');
 
   // Disabled entry (present=true, registered=false) still allows both re-enabling and removing.
   context.render(okState('~/profil-a', [
     { id: 'codex', detected: true, present: true, registered: false, configured: false, error: false },
   ]));
-  assert.equal(byId('codex-status').textContent, 'Koblingen er slått av i appen.');
+  assert.equal(byId('codex-status').textContent, 'Slått av i appen');
   assert.equal(queryNode('[data-client="codex"]').hidden, false);
   assert.equal(queryNode('[data-client="codex"]').textContent, 'Koble til');
   assert.equal(queryNode('[data-client-remove="codex"]').hidden, false);
-  assert.equal(queryNode('[data-client-remove="codex"]').textContent, 'Fjern kobling');
+  assert.equal(queryNode('[data-client-remove="codex"]').textContent, 'Koble fra');
 
   // Older protocol-2 server without disconnect_client capability hides remove button.
   context.render(okState('~/profil-a', [
@@ -1883,7 +1916,7 @@ const okState = (
 
   // Cross-session async race: a delayed performClientAction from session A must NOT update session B.
   holdClientAction = true;
-  const staleAction = context.performClientAction('/api/connect', 'codex', 'Koblingen er lagt til i ChatGPT / Codex.');
+  const staleAction = context.performClientAction('/api/connect', 'codex', 'ChatGPT / Codex er koblet til.');
   win.FamiliekilderSetup.disconnect();
   currentRoot = '~/profil-b';
   await win.FamiliekilderSetup.connect({ origin: 'http://127.0.0.1:28417', token: 'tok-session-b', ...callbacks });
@@ -1897,10 +1930,10 @@ const okState = (
   holdNextStatePoll = true;
   const delayedPoll = context.refresh();
   stateClients = [{ id: 'codex', detected: true, present: false, registered: false, configured: false, error: false }];
-  await context.performClientAction('/api/disconnect', 'codex', 'Koblingen er fjernet fra ChatGPT / Codex.');
+  await context.performClientAction('/api/disconnect', 'codex', 'ChatGPT / Codex er koblet fra.');
   assert.deepEqual(disconnectWrites, [{ token: 'tok-session-b', body: { client: 'codex' } }]);
-  assert.equal(byId('info').textContent, 'Koblingen er fjernet fra ChatGPT / Codex.');
-  assert.equal(byId('codex-status').textContent, 'Ikke koblet til ennå.');
+  assert.equal(byId('info').textContent, 'ChatGPT / Codex er koblet fra.');
+  assert.equal(byId('codex-status').textContent, 'Ikke koblet til');
   resolveDelayedPoll({
     ok: true,
     status: 200,
@@ -1909,7 +1942,7 @@ const okState = (
     ])),
   });
   await delayedPoll;
-  assert.equal(byId('codex-status').textContent, 'Ikke koblet til ennå.');
+  assert.equal(byId('codex-status').textContent, 'Ikke koblet til');
   stateClients = [];
 
   // 3. 403 process switch closes open credential dialog, wipes sensitive inputs, and loads new profile.
@@ -1956,6 +1989,105 @@ const okState = (
             timeout=60,
         )
         self.assertEqual(completed.stdout.strip(), "ok-remote")
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required to test setup.js remote mode")
+    def test_setup_js_tolerates_missing_new_html_ids(self):
+        script_path = Path(setup_page.__file__).parent / "data/setup/setup.js"
+        harness = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function makeNode(tag, id) {
+  return {
+    tagName: tag.toUpperCase(),
+    id: id || '',
+    className: '',
+    hidden: false,
+    disabled: false,
+    checked: false,
+    value: '',
+    href: '',
+    open: false,
+    dataset: {},
+    children: [],
+    options: [],
+    _text: '',
+    classList: { toggle() {} },
+    setAttribute() {},
+    removeAttribute() {},
+    focus() {},
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    addEventListener() {},
+    replaceChildren(...items) {
+      this.children = items.map((item) => (typeof item === 'string' ? { textContent: item } : item));
+      this._text = '';
+    },
+    append(...items) {
+      for (const item of items) {
+        this.children.push(typeof item === 'string' ? { textContent: item } : item);
+      }
+    },
+    get textContent() {
+      return this.children.length ? this.children.map((c) => c.textContent).join('') : this._text;
+    },
+    set textContent(val) {
+      this.children = [];
+      this._text = String(val);
+    },
+  };
+}
+
+const missingIds = new Set(['test-fix', 'test-next', 'test-missing', 'job-actions']);
+const nodes = new Map();
+const byId = (id) => {
+  if (missingIds.has(id)) return null;
+  if (!nodes.has(id)) nodes.set(id, makeNode('div', id));
+  return nodes.get(id);
+};
+const document = {
+  getElementById: byId,
+  querySelector(sel) {
+    if (sel === 'meta[name="setup-token"]') return null;
+    return null;
+  },
+  querySelectorAll() { return []; },
+  createElement(tag) { return makeNode(tag); },
+};
+const win = { location: { port: '' }, confirm() { return true; } };
+const context = vm.createContext({
+  document,
+  window: win,
+  console,
+});
+
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf-8'), context);
+assert.ok(win.FamiliekilderSetup, 'FamiliekilderSetup must register when newer HTML ids are absent');
+assert.equal(typeof win.FamiliekilderSetup.connect, 'function');
+
+context.render({
+  version: '1.0.0',
+  data_root: '~/familiekilder-cached',
+  services: [],
+  job: { id: 'j1', source: 'vigilo', phase: 'working', message: 'Logger inn …' },
+  tested: true,
+  capabilities: { disconnect_client: true },
+  clients: [],
+  browsers: { installed: [], chosen: 'auto', used: null },
+  dependencies: { browser: false, pdf: false, word: false },
+});
+
+process.stdout.write('ok-legacy-html\n');
+"""
+        completed = subprocess.run(
+            ["node", "-e", harness, str(script_path)],
+            capture_output=True,
+            encoding="utf-8",
+            check=True,
+            timeout=60,
+        )
+        self.assertEqual(completed.stdout.strip(), "ok-legacy-html")
 
 
 if __name__ == "__main__":

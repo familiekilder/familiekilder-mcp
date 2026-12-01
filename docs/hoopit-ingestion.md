@@ -22,7 +22,7 @@ du krysser av for. Koden står i `hoopit_auth.py` (tokenet), `hoopit.py` (kallen
    Når det har utløpt, lager du et nytt på samme måte.
 5. Trykk «Opprett et token», og kopier tokenet. Hoopit viser det bare én gang.
    Det begynner med `hoopit_pat_`.
-6. Lim det inn i veiviseren (`familiekilder-mcp setup`, «Koble til med token»),
+6. Lim det inn i veiviseren (`familiekilder-mcp setup`, «Legg inn token»),
    eller kjør
 
    ```sh

@@ -174,7 +174,7 @@ Forhåndssjekken bruker lokale opplysninger. Rapporten viser nettleserne,
 passordlagring, statusen til den private datamappen, AI-klientene, skjerm på
 Linux og hvilke tjenester som er slått på. For dataroten vises bare hvordan
 den ble valgt og statusen, også ved feil. Profilnavn og egendefinerte stier
-utelates. Den samme rapporten står under «Hva trenger jeg på maskinen?» i
+utelates. Den samme rapporten står under «Krav og forhåndssjekk» i
 veiviseren og kan limes inn i en sak.
 
 - **macOS:** sjekker appstien og leser app- og utgiver-ID fra signaturen
@@ -203,8 +203,8 @@ tilgjengelig på denne maskinen) og åpner den faste oppsettssiden
 standardnettleseren din. Siden hentes som statiske filer fra GitHub Pages
 (GitHub ser da IP-adressen din, men siden sender oss ingenting) og snakker
 direkte med `http://127.0.0.1:28417` på din egen maskin. Første gang klikker du
-**Koble til oppsettet** og velger **Tillat** hvis nettleseren spør om tilgang
-til apper på enheten; da åpnes hele veiviseren direkte i samme fane. Neste gang
+**Koble til** og velger **Tillat** hvis nettleseren spør om tilgang
+til lokale apper; da åpnes hele veiviseren direkte i samme fane. Neste gang
 du kommer tilbake, kobler siden til automatisk. Innlogginger og økter lagres
 bare på din egen maskin, og bunnteksten viser hvilken datamappe som er åpen
 (med `~` for hjemmemappen).
@@ -218,7 +218,7 @@ bare på din egen maskin, og bunnteksten viser hvilken datamappe som er åpen
    merker veiviseren selv når du er logget inn, og lagrer innloggingen. Skjer
    det ikke noe når Spond er ferdig lastet, trykker du «Jeg er logget inn».
    Meldingen med knappen står øverst i veiviseren og blir stående synlig mens
-   du venter. For Hoopit velger du «Koble til med token»:
+   du venter. For Hoopit velger du «Legg inn token»:
    1. Åpne [tokensiden hos Hoopit](https://id.hoopit.io/security/access-tokens/)
       og logg inn.
    2. Skriv «familiekilder» i «Navn».
@@ -229,22 +229,23 @@ bare på din egen maskin, og bunnteksten viser hvilken datamappe som er åpen
    4. Velg hvor lenge tokenet skal virke i «Utløper om». Når det har utløpt,
       lager du et nytt.
    5. Trykk «Opprett et token», og kopier tokenet. Det vises bare én gang.
-   6. Lim det inn i veiviseren og velg «Kontroller og lagre».
+   6. Lim det inn i veiviseren og velg «Lagre».
 
    Veiviseren kontrollerer tokenet hos Hoopit og sier fra om det er utløpt
    eller mangler en tilgang. Se [Hoopit](hoopit-ingestion.md).
 3. Åpne steg 2. Veiviseren viser hvilke av Claude Desktop, Claude Code og lokal
-   ChatGPT / Codex som er funnet på maskinen (grønn prikk for funnet, rød prikk
-   for ikke funnet). En app regnes som funnet når mappen eller filen den lager
-   ved første start, finnes. På appene som er funnet, kan du velge «Koble til»
-   for å legge inn familiekilder-mcp, eller «Fjern kobling» for å fjerne den
-   igjen. Veiviseren endrer bare oppføringen for familiekilder-mcp og beholder
-   øvrige klientinnstillinger.
+   ChatGPT / Codex som er funnet på maskinen (grønn prikk for «Funnet», grå
+   prikk for «Ikke funnet»). En app regnes som funnet når mappen eller filen den
+   lager ved første start, finnes. På appene som er funnet, kan du velge «Koble
+   til» for å legge inn familiekilder-mcp, eller «Koble fra» for å fjerne den
+   igjen. Er appen koblet til en annen installasjon, viser den «Bytt til denne»
+   og ikke «Koble fra». Veiviseren endrer bare oppføringen for familiekilder-mcp
+   og beholder øvrige klientinnstillinger.
 4. Test MCP-forbindelsen og start AI-klienten på nytt. Testen henter ingen
    beskjeder; den kontrollerer den lokale serveren og leseverktøyene. I
    ChatGPT-appen velger du **Codex** og **This computer**.
 
-**Avslutt oppsett** (eller Ctrl+C i terminalen) lukker bare selve
+**Avslutt** (eller Ctrl+C i terminalen) lukker bare selve
 oppsettsveiviseren. Lagrede innlogginger og klientkoblinger beholdes, og
 AI-appen starter MCP-serveren selv når du bruker den.
 
@@ -336,8 +337,8 @@ avslutte den kjørende veiviseren først.
   Desktop og Codex. Alt dette ligger på disk og vises med en gang når du åpner
   veiviseren igjen.
 - **Må gjentas:** En innlogging som ble avbrutt før den ble lagret, må startes
-  på nytt. Hvilket steg (1–3) du sto på i veiviseren og resultatet av **Test
-  forbindelsen** huskes ikke mellom kjøringer; kjør testen på nytt i steg 3
+  på nytt. Hvilket steg (1–3) du sto på i veiviseren og resultatet av **Kjør
+  test** huskes ikke mellom kjøringer; kjør testen på nytt i steg 3
   hvis du vil kontrollere forbindelsen igjen.
 
 ### Vanlige situasjoner

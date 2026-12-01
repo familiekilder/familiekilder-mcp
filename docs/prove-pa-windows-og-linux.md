@@ -66,12 +66,12 @@ Dette er de samme kommandoene som i [Kom i gang](kom-i-gang.md#last-ned-og-insta
 2. **Veiviseren** skriver `Åpne lokalt oppsett: http://127.0.0.1:28417` og
    `Fast oppsettsside: https://familiekilder.github.io/familiekilder-mcp/oppsett/`,
    og åpner den faste oppsettssiden i den vanlige nettleseren din. Der klikker
-   du **Koble til oppsettet** (og godtar eventuelt forespørselen om lokal
+   du **Koble til** (og godtar eventuelt forespørselen om lokal
    tilgang i nettleseren) for å bruke veiviseren direkte på samme side, eller
    bruker **Åpne veiviseren direkte**. Er port `28417` opptatt, velger
    veiviseren en ledig port og åpner den lokale adressen direkte i stedet.
    Åpnes ikke nettleseren, kopierer du adressen fra terminalen selv.
-3. **Forhåndssjekken.** Åpne «Hva trenger jeg på maskinen?» i veiviseren og se
+3. **Forhåndssjekken.** Åpne «Krav og forhåndssjekk» i veiviseren og se
    på «Forhåndssjekk», eller kjør den fra en ny terminal; se
    [under](#forhåndssjekken). Første linje skal være `Resultat: OK`.
 4. **Logg inn.** Velg «Logg inn» på én tjeneste. Et eget nettleservindu
@@ -80,16 +80,16 @@ Dette er de samme kommandoene som i [Kom i gang](kom-i-gang.md#last-ned-og-insta
    er ferdig lastet, trykker du «Jeg er logget inn» i veiviseren. Hoopit
    trenger ikke nettleservinduet: du limer inn et token, se
    [Hoopit](hoopit-ingestion.md).
-   Veiviseren skal vise at innloggingen er lagret.
-5. **AI-assistenten.** Åpne steg 2. Veiviseren viser hvilke av Claude
+   Veiviseren skal vise at tjenesten er koblet til.
+5. **AI-apper.** Åpne steg 2. Veiviseren viser hvilke av Claude
    Desktop, Claude Code og ChatGPT / Codex den har funnet. Velg **Koble til**
-   på appen du vil bruke. Veiviseren skal vise at koblingen er lagt inn.
-6. **Prøv forbindelsen** i steg 3. Den skal si at den lokale forbindelsen
+   på appen du vil bruke. Veiviseren skal vise at appen er koblet til.
+6. **Test forbindelsen** i steg 3. Den skal si at den lokale forbindelsen
    virker. Den henter ingen beskjeder.
 7. **Start AI-appen på nytt** og spør for eksempel: «Hva har kommet fra Spond
    den siste uken?»
 
-Avslutt veiviseren med «Avslutt oppsett» eller Ctrl+C i terminalen.
+Avslutt veiviseren med «Avslutt» eller Ctrl+C i terminalen.
 
 ## Forhåndssjekken
 

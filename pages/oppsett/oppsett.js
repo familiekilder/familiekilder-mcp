@@ -17,39 +17,34 @@
   const PROMPT_HELP_MS = 60000;
 
   const TEXT = {
-    idleTitle: 'Koble til det lokale oppsettet',
+    idleTitle: 'Koble til veiviseren',
     idleDetail:
-      'Nettleseren kan spørre om tilgang til apper på denne enheten når du kobler til. Velg Tillat for å bruke veiviseren direkte her.',
-    idleAction: 'Koble til oppsettet',
-    checkingTitle: 'Kobler til oppsettet …',
-    checkingDetail:
-      'Spør det lokale oppsettet på denne maskinen. Hvis nettleseren spør om tilgang til apper på enheten, velg Tillat.',
+      'Når kommandoen har åpnet denne siden, kan du koble til. Velg Tillat hvis nettleseren spør om tilgang til lokale apper.',
+    idleAction: 'Koble til',
+    checkingTitle: 'Kobler til …',
+    checkingDetail: 'Ser etter veiviseren på maskinen. Velg Tillat hvis nettleseren spør.',
     checkingAction: 'Prøv igjen',
-    incompatibleLegacyTitle: 'Familiekilder kjører, men må åpnes lokalt',
+    incompatibleLegacyTitle: 'Åpne veiviseren lokalt',
     incompatibleLegacyDetail:
-      'Denne versjonen av veiviseren på maskinen støtter ikke direkte tilkobling fra denne siden. Åpne den lokale veiviseren i en ny fane, eller oppdater familiekilder-mcp.',
-    incompatibleNewerTitle: 'Familiekilder kjører med en nyere versjon',
-    incompatibleNewerDetail:
-      'Last siden på nytt, eller åpne den lokale veiviseren direkte i en ny fane.',
+      'Veiviseren på maskinen er en eldre versjon. Åpne den lokalt i en ny fane, eller oppdater familiekilder-mcp.',
+    incompatibleNewerTitle: 'Veiviseren er nyere enn denne siden',
+    incompatibleNewerDetail: 'Last siden på nytt, eller åpne veiviseren lokalt i en ny fane.',
     incompatibleAction: 'Prøv igjen',
-    noContactTitle: 'Vi får ikke kontakt med Familiekilder på denne maskinen',
-    noContactDetail:
-      'Kjør kommandoen under i terminalen for å installere eller starte oppsettet, og klikk Prøv igjen. Du kan også åpne veiviseren direkte under.',
+    noContactTitle: 'Får ikke kontakt med veiviseren',
+    noContactDetail: 'Start veiviseren med kommandoen over og velg Prøv igjen.',
     disconnectedDetail:
-      'Veiviseren på maskinen svarer ikke lenger. Start oppsettet igjen med kommandoen under, og klikk Prøv igjen.',
-    assetErrorTitle: 'Veiviseren kunne ikke lastes på denne siden',
-    assetErrorDetail:
-      'Veiviserskriptet ble ikke lastet inn. Last siden på nytt, eller åpne den lokale veiviseren direkte under.',
-    embeddedTitle: 'Åpne oppsettssiden i en egen fane',
-    embeddedDetail:
-      'Av sikkerhetshensyn kobler ikke oppsettssiden til maskinen når den vises inne i en ramme på et annet nettsted.',
-    restartedNotice:
-      'Oppsettet på maskinen startet på nytt. Kontroller datamappen nederst før du fortsetter.',
+      'Veiviseren svarer ikke lenger. Start den igjen med kommandoen over i samme mappe, eller bruk «Har du installert før?» nederst. Velg så Prøv igjen.',
+    assetErrorTitle: 'Veiviseren kunne ikke lastes',
+    assetErrorDetail: 'Last siden på nytt, eller åpne veiviseren direkte under.',
+    embeddedTitle: 'Åpne siden i en egen fane',
+    embeddedDetail: 'Siden kobler ikke til maskinen når den vises inne på et annet nettsted.',
+    restartedNotice: 'Veiviseren startet på nytt. Sjekk datamappen nederst før du fortsetter.',
     noContactAction: 'Prøv igjen',
-    copiedFeedback: 'Beskjeden er kopiert.',
-    selectedFeedback: 'Beskjeden er merket. Kopier den med Ctrl+C eller Cmd+C.',
-    copiedInstallFeedback: 'Kommandoen er kopiert.',
-    selectedInstallFeedback: 'Kommandoen er merket. Kopier den med Ctrl+C eller Cmd+C.',
+    deniedTitle: 'Kan ikke koble til fra denne siden',
+    copiedFeedback: 'Kopiert.',
+    selectedFeedback: 'Merket. Kopier med Ctrl+C eller Cmd+C.',
+    copiedInstallFeedback: 'Kopiert.',
+    selectedInstallFeedback: 'Merket. Kopier med Ctrl+C eller Cmd+C.',
   };
 
   function isEmbeddedInFrame() {
@@ -184,7 +179,6 @@
     const connectView = byId('connect-view');
     const wizardView = byId('wizard-view');
     const closedView = byId('closed-view');
-    const pageLabel = byId('page-label');
     const localLabel = byId('local-label');
     const isWizard = view === 'wizard';
     const isClosed = view === 'closed';
@@ -192,7 +186,6 @@
     if (connectView) connectView.hidden = isWizard || isClosed;
     if (wizardView) wizardView.hidden = !isWizard;
     if (closedView) closedView.hidden = !isClosed;
-    if (pageLabel) pageLabel.hidden = isWizard;
     if (localLabel) localLabel.hidden = !isWizard;
 
     if (!isWizard) {
@@ -222,8 +215,10 @@
 
     promptHelp.hidden = !options.promptHelp;
     denied.hidden = !options.denied;
-    continueLink.hidden = state !== 'incompatible';
-    otherAddress.hidden = state !== 'incompatible';
+    detail.hidden = false;
+    // When the browser blocks local access, the direct link is the way forward.
+    continueLink.hidden = state !== 'incompatible' && !options.denied;
+    otherAddress.hidden = state !== 'incompatible' && !options.denied;
     checkButton.hidden = state === 'embedded';
 
     if (state === 'idle') {
@@ -246,14 +241,20 @@
       title.textContent = TEXT.embeddedTitle;
       detail.textContent = TEXT.embeddedDetail;
     } else if (state === 'no-contact') {
-      title.textContent = options.assetError ? TEXT.assetErrorTitle : TEXT.noContactTitle;
+      title.textContent = options.assetError
+        ? TEXT.assetErrorTitle
+        : options.denied
+          ? TEXT.deniedTitle
+          : TEXT.noContactTitle;
       detail.textContent = options.assetError
         ? TEXT.assetErrorDetail
         : options.disconnected
           ? TEXT.disconnectedDetail
           : TEXT.noContactDetail;
+      // The denied note says what to do; the general detail would point to the install command.
+      detail.hidden = Boolean(options.denied) && !options.assetError;
       checkButton.textContent = TEXT.noContactAction;
-      checkButton.className = 'primary';
+      checkButton.className = options.denied ? 'secondary' : 'primary';
     }
   }
 

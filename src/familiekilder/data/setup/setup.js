@@ -31,6 +31,8 @@ const CLIENT_LABELS = {
   codex: 'ChatGPT / Codex',
 };
 let clientBusy = false;
+// undefined until the first state, so a test finished before this page loaded is not announced.
+let announcedCheckJob;
 const CLIENT_REFRESH_TIMEOUT_MS = 10000;
 let currentStep = 1;
 
@@ -108,7 +110,7 @@ async function api(path, value, signal) {
     result = {};
   }
   if (!response.ok) {
-    const failure = new Error(result.error || 'Steget kunne ikke fullføres.');
+    const failure = new Error(result.error || 'Noe gikk galt. Prøv igjen.');
     failure.status = response.status;
     throw failure;
   }
@@ -337,8 +339,8 @@ function openLogin(source) {
   byId('municipality').required = municipality;
   byId('municipality').value = stored ? stored.name : '';
   byId('municipality-hint').textContent = stored
-    ? 'Kommunen som er lagret. Er den feil, velger du en annen fra listen før du logger inn.'
-    : 'Skriv navnet på kommunen eller den som driver barnehagen, og velg fra listen.';
+    ? 'Lagret kommune. Velg en annen fra listen hvis den er feil.'
+    : 'Skriv inn kommunen eller barnehageeieren og velg fra listen.';
   if (municipality) {
     loadMunicipalities().then(
       (list) => {
@@ -349,8 +351,7 @@ function openLogin(source) {
         }
         showMunicipalityWarning();
       },
-      () =>
-        loginError('Kommunelisten kunne ikke hentes. Kontroller nettforbindelsen og prøv igjen.'),
+      () => loginError('Kunne ikke hente kommunelisten. Sjekk nettet og prøv igjen.'),
     );
   }
   byId('consent').checked = false;
@@ -387,41 +388,41 @@ function openToken(source) {
 function serviceAction(source) {
   if (source.state === 'connected' && source.enabled) {
     return {
-      status: source.setup === 'token' ? 'Token lagret' : 'Innlogging lagret',
+      status: 'Koblet til',
       label: 'Slå av',
       action: () => perform('/api/service', { source: source.id, enabled: false }),
     };
   }
   if (source.state === 'connected') {
     return {
-      status: 'Klar til å aktiveres',
-      label: 'Bruk tjenesten',
+      status: 'Slått av',
+      label: 'Slå på',
       action: () => perform('/api/service', { source: source.id, enabled: true }),
     };
   }
   if (source.setup === 'token' && source.state !== 'connected') {
     return {
-      status: source.has_session ? 'Tokenet må fornyes' : 'Ikke koblet til',
-      label: 'Koble til med token',
+      status: source.has_session ? 'Tokenet må byttes' : 'Ikke koblet til',
+      label: 'Legg inn token',
       action: () => openToken(source),
     };
   }
   if (source.state === 'moved') {
     return {
-      status: 'Flyttet til verten',
+      status: 'Flyttet til vert',
       label: 'Logg inn',
       action: () => openLogin(source),
     };
   }
   if (source.state === 'setup_required' && source.setup === 'unavailable') {
-    return { status: 'Ikke tilgjengelig i veiviseren ennå', label: null, action: null };
+    return { status: 'Ikke tilgjengelig ennå', label: null, action: null };
   }
   const statuses = {
     attention_required: 'Logg inn på nytt',
-    unavailable: 'Status kunne ikke leses',
+    unavailable: 'Status utilgjengelig',
   };
   return {
-    status: statuses[source.state] || 'Ikke logget inn',
+    status: statuses[source.state] || 'Ikke koblet til',
     label: 'Logg inn',
     action: () => openLogin(source),
   };
@@ -509,13 +510,23 @@ function render(state) {
     (source) => source.enabled && source.state === 'connected',
   ).length;
   byId('connected-count').textContent =
-    count === 1 ? '1 tjeneste er koblet til' : `${count} tjenester er koblet til`;
-  const activeJob = state.job && !['cancelled'].includes(state.job.phase);
+    count === 1 ? '1 tjeneste koblet til' : `${count} tjenester koblet til`;
+  // A finished connection test is shown in step 3 itself, so it needs no notice on top.
+  const finishedCheck = state.job && state.job.phase === 'done' && !state.job.source;
+  const activeJob = state.job && !['cancelled'].includes(state.job.phase) && !finishedCheck;
   byId('job').hidden = !activeJob;
+  if (announcedCheckJob === undefined) {
+    announcedCheckJob = finishedCheck ? state.job.id : null;
+  } else if (finishedCheck && state.job.id && state.job.id !== announcedCheckJob) {
+    announcedCheckJob = state.job.id;
+    showInfo('Testen er ferdig.');
+  }
   if (activeJob) {
     byId('job-message').textContent = state.job.message;
     byId('continue-job').hidden = state.job.phase !== 'waiting';
     byId('cancel-job').hidden = !busy;
+    const jobActions = byId('job-actions');
+    if (jobActions) jobActions.hidden = state.job.phase !== 'waiting' && !busy;
     byId('job').classList.toggle('error', state.job.phase === 'error');
     byId('job').classList.toggle('active', busy);
   }
@@ -523,17 +534,39 @@ function render(state) {
   dependencies.replaceChildren();
   renderBrowsers(state.browsers);
   [
-    ['browser', 'Nettleser for innlogging'],
-    ['pdf', 'PDF-lesing'],
-    ['word', 'Word-lesing'],
+    ['browser', 'Nettleser'],
+    ['pdf', 'PDF-vedlegg'],
+    ['word', 'Word-vedlegg'],
   ].forEach(([key, name]) => {
     const item = document.createElement('li');
-    item.textContent = `${name}: ${state.dependencies[key] ? 'klart' : 'ikke funnet'}`;
+    item.textContent = `${name}: ${state.dependencies[key] ? 'OK' : 'ikke funnet'}`;
     dependencies.append(item);
   });
   renderClients(state);
   byId('test').disabled = busy;
   byId('test-result').hidden = !state.tested;
+  // The test checks the server only; say what is still missing instead of promising more.
+  const hasClient = state.clients.some((client) => client.configured);
+  const missing = [];
+  if (!count) missing.push('Ingen tjenester er koblet til i steg 1.');
+  if (!hasClient) missing.push('Ingen AI-app er koblet til i steg 2.');
+  const testMissing = byId('test-missing');
+  if (testMissing) {
+    testMissing.textContent = missing.join(' ');
+    testMissing.hidden = !state.tested || !missing.length;
+  }
+  // Point to the first missing step; offer the finish only when nothing is missing.
+  const complete = state.tested && !missing.length;
+  const fix = byId('test-fix');
+  if (fix) {
+    fix.dataset.next = count ? '2' : '1';
+    fix.textContent = count ? 'Koble til AI-app' : 'Koble til tjenester';
+    fix.hidden = !state.tested || complete;
+  }
+  const testNext = byId('test-next');
+  if (testNext) testNext.hidden = !complete;
+  byId('test').className = state.tested ? 'secondary' : 'primary';
+  byId('finish').className = complete ? 'primary' : 'secondary';
 }
 
 function renderClients(state) {
@@ -559,33 +592,34 @@ function renderClients(state) {
     }
 
     if (isConfigured) {
-      status.textContent = 'Koblet til.';
+      status.textContent = 'Koblet til';
     } else if (hasError) {
-      status.textContent = 'Konfigurasjonen må kontrolleres.';
+      status.textContent = 'Oppsettet må sjekkes';
     } else if (isRegistered) {
-      status.textContent = 'Koblet til en annen installasjon.';
+      status.textContent = 'Koblet til en annen installasjon';
     } else if (isPresent) {
-      status.textContent = 'Koblingen er slått av i appen.';
+      status.textContent = 'Slått av i appen';
     } else if (isDetected) {
-      status.textContent = 'Ikke koblet til ennå.';
+      status.textContent = 'Ikke koblet til';
     } else {
-      status.textContent = 'Ikke funnet på maskinen.';
+      status.textContent = 'Installer og start appen én gang. Siden oppdaterer seg selv.';
     }
     status.classList.toggle('pending', !isConfigured && !hasError);
     status.classList.toggle('error', hasError);
 
     const canConnect = isDetected && !isConfigured;
-    const canRemove = supportsDisconnect && isPresent && !hasError;
+    // On another installation's entry, «Koble fra» would remove that entry; offer only the switch.
+    const canRemove = supportsDisconnect && isPresent && !hasError && !(isRegistered && !isConfigured);
 
     if (connectBtn) {
       connectBtn.hidden = !canConnect;
       connectBtn.disabled = busy || clientBusy;
       if (hasError) {
         connectBtn.textContent = 'Prøv igjen';
-        connectBtn.setAttribute('aria-label', `Prøv å koble til ${label} igjen`);
+        connectBtn.setAttribute('aria-label', `Prøv igjen: ${label}`);
       } else if (isRegistered) {
-        connectBtn.textContent = 'Oppdater kobling';
-        connectBtn.setAttribute('aria-label', `Oppdater kobling for ${label}`);
+        connectBtn.textContent = 'Bytt til denne';
+        connectBtn.setAttribute('aria-label', `Bytt til denne: ${label}`);
       } else {
         connectBtn.textContent = 'Koble til';
         connectBtn.setAttribute('aria-label', `Koble til ${label}`);
@@ -594,15 +628,15 @@ function renderClients(state) {
     if (removeBtn) {
       removeBtn.hidden = !canRemove;
       removeBtn.disabled = busy || clientBusy;
-      removeBtn.textContent = 'Fjern kobling';
-      removeBtn.setAttribute('aria-label', `Fjern kobling fra ${label}`);
+      removeBtn.textContent = 'Koble fra';
+      removeBtn.setAttribute('aria-label', `Koble fra ${label}`);
     }
   }
 }
 
 function renderBrowsers(browsers) {
   const select = byId('login-browser');
-  const wanted = [['auto', 'Automatisk: den første av Brave, Chrome og Edge']].concat(
+  const wanted = [['auto', 'Automatisk (Brave, Chrome eller Edge)']].concat(
     browsers.installed.map((browser) => [browser.id, browser.name]),
   );
   if (browsers.chosen !== 'auto' && !browsers.installed.some((b) => b.id === browsers.chosen)) {
@@ -623,8 +657,8 @@ function renderBrowsers(browsers) {
   select.disabled = busy;
   const used = browsers.installed.find((browser) => browser.id === browsers.used);
   byId('login-browser-status').textContent = used
-    ? 'Nettleseren kontrolleres før innlogging.'
-    : 'Fant ingen av nettleserne. Installer Brave, Google Chrome eller Microsoft Edge.';
+    ? 'Sjekkes før innlogging.'
+    : 'Fant ingen støttet nettleser. Installer Brave, Chrome eller Edge.';
   renderBrowserChecks(browsers);
 }
 
@@ -640,15 +674,15 @@ function renderBrowserChecks(browsers) {
   const selected = checked.items.find((item) => item.status === 'selected');
   const candidate = checked.items.find((item) => item.status === 'candidate');
   byId('login-browser-status').textContent = selected
-    ? `Innloggingen åpnes i ${selected.name}.`
+    ? `Bruker ${selected.name}.`
     : candidate
-      ? `${candidate.name} er første kandidat. Signaturen sjekkes ved innlogging.`
-      : checked.advice || 'Ingen nettleser kan brukes til innlogging.';
+      ? `Bruker ${candidate.name} (sjekkes ved innlogging).`
+      : checked.advice || 'Ingen nettleser kan brukes.';
   const rejected = checked.items.filter((item) => item.status === 'rejected');
   list.replaceChildren(
     ...rejected.map((item) => {
       const node = document.createElement('li');
-      node.textContent = `${item.name} er avvist: ${item.reason} ${item.advice}`;
+      node.textContent = `${item.name} kan ikke brukes: ${item.reason} ${item.advice}`;
       return node;
     }),
   );
@@ -674,8 +708,7 @@ async function runDoctor() {
       remoteCallbacks.onExpired();
       return;
     }
-    byId('doctor-text').textContent =
-      'Forhåndssjekken kunne ikke kjøres her. Kjør familiekilder-mcp doctor i et terminalvindu.';
+    byId('doctor-text').textContent = 'Kunne ikke kjøre forhåndssjekken. Velg Kjør på nytt.';
   } finally {
     if (epoch === connectEpoch) {
       doctorRunning = false;
@@ -695,7 +728,7 @@ async function copyDoctor() {
     range.selectNodeContents(byId('doctor-text'));
     window.getSelection().removeAllRanges();
     window.getSelection().addRange(range);
-    showInfo('Rapporten er merket. Kopier den med Ctrl+C eller Cmd+C.');
+    showInfo('Rapporten er merket. Kopier med Ctrl+C eller Cmd+C.');
   }
 }
 
@@ -753,15 +786,14 @@ async function refresh() {
         return;
       }
       const message = document.createElement('p');
-      message.textContent =
-        'Oppsettsvinduet er utløpt. Last siden på nytt for å koble til på nytt.';
+      message.textContent = 'Økten er utløpt. Last siden på nytt.';
       const actions = document.createElement('div');
       actions.className = 'actions';
       actions.append(button('Last siden på nytt', 'secondary', () => window.location.reload()));
       showErrorNodes('expired', [message, actions]);
     } else if (exception && typeof exception.status === 'number') {
       const message = document.createElement('p');
-      message.textContent = exception.message || 'Oppsettet svarer ikke akkurat nå.';
+      message.textContent = exception.message || 'Veiviseren svarer ikke akkurat nå.';
       showErrorNodes('http', [message]);
     } else if (remoteMode && remoteCallbacks && remoteCallbacks.onDisconnect) {
       disconnectWizard();
@@ -769,17 +801,17 @@ async function refresh() {
     } else if (onFixedPort) {
       const message = document.createElement('p');
       message.append(
-        'Oppsettet svarer ikke lenger. Gå til ',
+        'Veiviseren svarer ikke lenger. Gå til ',
         pagesLink('oppsettssiden'),
-        ' for å åpne det igjen.',
+        ' for å starte på nytt.',
       );
       showErrorNodes('offline', [message]);
     } else {
       const message = document.createElement('p');
       message.append(
-        'Oppsettet svarer ikke lenger. Åpne det igjen fra terminalen med ',
+        'Veiviseren svarer ikke lenger. Start den igjen med ',
         codeNode('familiekilder-mcp setup'),
-        '.',
+        ' i terminalen.',
       );
       showErrorNodes('offline', [message]);
     }
@@ -797,7 +829,7 @@ async function refresh() {
 }
 
 async function closeSetup() {
-  if (busy && !window.confirm('Avbryte det pågående steget og avslutte oppsettet?')) return;
+  if (busy && !window.confirm('Avbryte det som pågår og avslutte veiviseren?')) return;
   const epoch = connectEpoch;
   try {
     await api('/api/close', {});
@@ -810,21 +842,15 @@ async function closeSetup() {
     }
     byId('main').replaceChildren();
     const heading = document.createElement('h1');
-    heading.textContent = 'Oppsettet er avsluttet.';
+    heading.textContent = 'Veiviseren er avsluttet';
     const text = document.createElement('p');
-    text.textContent = 'Du kan lukke fanen. AI-klienten starter MCP-serveren når du bruker den.';
+    text.textContent = 'Du kan lukke fanen. Det du har satt opp, er lagret.';
     const reopen = document.createElement('p');
     if (onFixedPort) {
-      reopen.append(
-        'Vil du åpne oppsettet igjen senere, kan du gå til ',
-        pagesLink('oppsettssiden'),
-        ' eller kjøre ',
-        codeNode('familiekilder-mcp setup'),
-        ' i terminalen.',
-      );
+      reopen.append('Åpne ', pagesLink('oppsettssiden'), ' hvis du vil endre noe senere.');
     } else {
       reopen.append(
-        'Vil du åpne oppsettet igjen senere, kjører du ',
+        'Vil du endre noe senere, kjør ',
         codeNode('familiekilder-mcp setup'),
         ' i terminalen.',
       );
@@ -857,6 +883,10 @@ document
 document
   .querySelectorAll('[data-next]')
   .forEach((node) => node.addEventListener('click', () => showStep(Number(node.dataset.next))));
+const testFix = byId('test-fix');
+if (testFix) {
+  testFix.addEventListener('click', (event) => showStep(Number(event.target.dataset.next)));
+}
 document.querySelectorAll('.connect').forEach((node) =>
   node.addEventListener('click', () => {
     const clientId = node.dataset.client;
@@ -864,8 +894,8 @@ document.querySelectorAll('.connect').forEach((node) =>
     const existing = currentState && currentState.clients.find((item) => item.id === clientId);
     const message =
       existing && existing.registered && !existing.configured
-        ? `Koblingen for ${label} er oppdatert.`
-        : `Koblingen er lagt til i ${label}.`;
+        ? `${label} er oppdatert.`
+        : `${label} er koblet til.`;
     performClientAction('/api/connect', clientId, message);
   }),
 );
@@ -873,7 +903,7 @@ document.querySelectorAll('.disconnect').forEach((node) =>
   node.addEventListener('click', () => {
     const clientId = node.dataset.clientRemove;
     const label = CLIENT_LABELS[clientId] || clientId;
-    performClientAction('/api/disconnect', clientId, `Koblingen er fjernet fra ${label}.`);
+    performClientAction('/api/disconnect', clientId, `${label} er koblet fra.`);
   }),
 );
 byId('test').addEventListener('click', () => perform('/api/start', { action: 'check' }));
@@ -894,6 +924,11 @@ byId('login-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const epoch = connectEpoch;
   if (!selectedSource) return;
+  if (!byId('consent').checked) {
+    loginError('Kryss av for at du vil bruke den uoffisielle koblingen.');
+    byId('consent').focus();
+    return;
+  }
   const request = {
     action: 'login',
     source: selectedSource.id,
@@ -913,13 +948,13 @@ byId('login-form').addEventListener('submit', async (event) => {
       list = await loadMunicipalities();
     } catch (exception) {
       if (!isCurrentEpoch(epoch)) return;
-      loginError('Kommunelisten kunne ikke hentes. Kontroller nettforbindelsen og prøv igjen.');
+      loginError('Kunne ikke hente kommunelisten. Sjekk nettet og prøv igjen.');
       return;
     }
     if (!isCurrentEpoch(epoch)) return;
     const match = list.find((item) => item.label.toLocaleLowerCase('nb') === typed);
     if (!match) {
-      loginError('Fant ikke kommunen. Velg en kommune fra listen.');
+      loginError('Fant ikke kommunen. Velg fra listen.');
       byId('municipality').focus();
       return;
     }
@@ -939,7 +974,7 @@ byId('token-form').addEventListener('submit', async (event) => {
     return;
   }
   if (selectedSource.has_session && !byId('token-replace').checked) {
-    tokenMessage('Kryss av for at tokenet som er lagret, kan erstattes.', true);
+    tokenMessage('Kryss av for å erstatte det lagrede tokenet.', true);
     return;
   }
   const request = {
@@ -950,7 +985,7 @@ byId('token-form').addEventListener('submit', async (event) => {
   // The field is cleared before sending, so the token is not left in the page.
   byId('token').value = '';
   byId('token-submit').disabled = true;
-  tokenMessage('Kontrollerer tokenet hos Hoopit …', false);
+  tokenMessage('Sjekker tokenet …', false);
   try {
     await api('/api/token', request);
     if (!isCurrentEpoch(epoch)) return;
@@ -1012,9 +1047,10 @@ if (remoteMode) {
       doctorReport = null;
       doctorRunning = false;
       clientBusy = false;
+      announcedCheckJob = undefined;
       error('');
       showInfo(options.notice || '');
-      byId('doctor-text').textContent = 'Kjører forhåndssjekken …';
+      byId('doctor-text').textContent = 'Sjekker maskinen …';
       byId('doctor-copy').disabled = true;
       document.querySelectorAll('.sidebar button').forEach((node) => {
         node.disabled = false;

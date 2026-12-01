@@ -35,8 +35,7 @@ pakken. Velg «Logg inn» i veiviseren (`familiekilder-mcp setup`). Mangler
 tjenesten klientoppsett, legger veiviseren inn det innebygde oppsettet og åpner
 innloggingen. Du trenger ingen fil.
 
-En tjeneste uten innebygd oppsett vises som «Ikke tilgjengelig i veiviseren
-ennå». Den kan fortsatt brukes med
+En tjeneste uten innebygd oppsett vises som «Ikke tilgjengelig ennå». Den kan fortsatt brukes med
 [import fra kommandolinjen](#importere-oppsett-fra-kommandolinjen).
 
 **Flyt:** Veiviseren spør om kommune i innloggingsdialogen. Kommunelisten er
@@ -107,7 +106,7 @@ Har du importert et eget oppsett og vil gå over til det innebygde:
 
 Bytter en leverandør verdiene eller sperrer appidentiteten, slutter koblingen å
 virke for alle som bruker den. Standardverdien fjernes da fra pakken, og
-tjenesten vises som «Ikke tilgjengelig i veiviseren ennå» til et nytt oppsett er
+tjenesten vises som «Ikke tilgjengelig ennå» til et nytt oppsett er
 kontrollert. Et lagret oppsett blir stående som det er. I mellomtiden kan du
 importere et gyldig oppsett fra kommandolinjen.
 

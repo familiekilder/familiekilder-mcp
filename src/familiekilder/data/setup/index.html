@@ -18,63 +18,57 @@
       </header>
       <div class="layout">
         <aside class="sidebar">
-          <nav aria-label="Steg i oppsettet">
+          <nav aria-label="Steg i veiviseren">
             <ol class="steps">
               <li>
                 <button class="step active" data-step="1" aria-current="step">
-                  <span>1</span>Tjenestene dine
+                  <span>1</span>Tjenester
                 </button>
               </li>
               <li>
-                <button class="step" data-step="2"><span>2</span>AI-assistenten</button>
+                <button class="step" data-step="2"><span>2</span>AI-apper</button>
               </li>
               <li>
-                <button class="step" data-step="3"><span>3</span>Prøv forbindelsen</button>
+                <button class="step" data-step="3"><span>3</span>Test</button>
               </li>
             </ol>
           </nav>
           <p class="sidebar-note">
             Du logger inn selv.<br />
-            Assistenten får bare lese.
+            AI-appen får bare lese.
           </p>
-          <button id="close" class="text-button">Avslutt oppsett</button>
+          <button id="close" class="text-button">Avslutt</button>
         </aside>
         <main id="main">
           <div id="error" class="notice error" role="alert" hidden></div>
           <div id="info" class="notice" role="status" hidden></div>
           <div id="job" class="notice job" role="status" aria-live="polite" hidden>
             <p id="job-message"></p>
-            <div class="actions">
+            <div id="job-actions" class="actions">
               <button id="continue-job" class="primary" hidden>Jeg er logget inn</button>
               <button id="cancel-job" class="secondary">Avbryt</button>
             </div>
           </div>
           <section id="step-1" aria-labelledby="title-1">
-            <p class="eyebrow">Lokalt oppsett</p>
-            <h1 id="title-1" tabindex="-1">
-              Koble til tjenestene<br />
-              du bruker.
-            </h1>
+            <h1 id="title-1" tabindex="-1">Koble til tjenester</h1>
             <p class="intro">
-              Velg én eller flere. Innloggingen åpnes i et eget nettleservindu, og lagres på denne
-              maskinen.
+              Innloggingen åpnes i et eget nettleservindu og lagres på maskinen din.
             </p>
+            <div id="services" class="services" aria-label="Tjenester">
+              <p>Laster tjenester …</p>
+            </div>
             <div class="login-browser">
               <label for="login-browser">Nettleser for innlogging</label>
               <select id="login-browser"></select>
               <p id="login-browser-status" class="muted"></p>
               <ul id="login-browser-rejected" class="rejected-browsers" hidden></ul>
             </div>
-            <div id="services" class="services" aria-label="Tjenester">
-              <p>Laster tilkoblinger …</p>
-            </div>
             <details class="requirements">
-              <summary>Hva trenger jeg på maskinen?</summary>
+              <summary>Krav og forhåndssjekk</summary>
               <ul id="dependencies"></ul>
               <p>
-                Innloggingen åpnes i Brave, Google Chrome eller Microsoft Edge. Bruk en nettleser
-                installert fra leverandøren, for alle brukere på maskinen. PDF og Word er valgfrie
-                tillegg for vedlegg.
+                Innlogging krever Brave, Google Chrome eller Microsoft Edge, installert fra
+                leverandøren for alle brukere. PDF og Word er valgfritt for vedlegg.
               </p>
               <p>
                 <a href="https://brave.com/download/" target="_blank" rel="noreferrer">Brave</a>
@@ -90,43 +84,38 @@
               <section class="doctor" aria-labelledby="doctor-title">
                 <h2 id="doctor-title">Forhåndssjekk</h2>
                 <p>
-                  Sjekken ser på nettlesere, passordlagring, datamappen og AI-klientene, uten å
-                  logge inn. Rapporten har ingen passord, tokens eller brukernavn, og kan limes inn
-                  i en feilmelding. Det samme får du med <code>familiekilder-mcp doctor</code>.
+                  Sjekker nettlesere, passordlagring, datamappen og AI-apper uten å logge inn.
+                  Rapporten inneholder ingen passord, tokens eller brukernavn, og kan deles ved
+                  feilsøking.
                 </p>
-                <pre id="doctor-text" tabindex="0">Kjører forhåndssjekken …</pre>
+                <pre id="doctor-text" tabindex="0">Sjekker maskinen …</pre>
                 <div class="actions">
-                  <button id="doctor-copy" class="secondary" disabled>Kopier rapporten</button
+                  <button id="doctor-copy" class="secondary" disabled>Kopier</button
                   ><button id="doctor-run" class="text-button">Kjør på nytt</button>
                 </div>
               </section>
             </details>
             <div class="footer">
               <span id="connected-count" class="muted"></span
-              ><button class="primary next" data-next="2">Fortsett til AI-assistent</button>
+              ><button class="primary next" data-next="2">Neste</button>
             </div>
           </section>
           <section id="step-2" aria-labelledby="title-2" hidden>
-            <p class="eyebrow">Bruk din egen assistent</p>
-            <h1 id="title-2" tabindex="-1">
-              AI-appene<br />
-              på maskinen.
-            </h1>
+            <h1 id="title-2" tabindex="-1">Koble til AI-apper</h1>
             <p class="intro">
-              Her ser du hvilke AI-apper som er funnet på maskinen. Velg selv hvilke du vil koble
-              til familiekilder-mcp, eller fjern koblingen igjen. Andre tilkoblinger beholdes.
+              Velg hvilke AI-apper som skal få lese beskjedene. Det appen leser, kan sendes til
+              AI-leverandøren. Koblingen virker ikke i nett- eller mobilchat.
             </p>
             <div class="clients">
               <article class="client" data-client-card="claude">
                 <div class="client-head">
-                  <span class="client-mark" aria-hidden="true">C</span>
                   <span class="client-detected" id="claude-detected">
                     <span class="client-dot" aria-hidden="true"></span>
                     <span class="client-detected-label" id="claude-detected-label"></span>
                   </span>
                 </div>
                 <h2>Claude Desktop</h2>
-                <p>Den installerte Claude-appen på Mac, Windows eller Linux.</p>
+                <p>Claude-appen på datamaskinen.</p>
                 <p class="client-status" id="claude-status"></p>
                 <div class="client-actions">
                   <button
@@ -137,7 +126,7 @@
                   ></button>
                   <button
                     type="button"
-                    class="secondary disconnect"
+                    class="text-button disconnect"
                     data-client-remove="claude"
                     hidden
                   ></button>
@@ -145,14 +134,13 @@
               </article>
               <article class="client" data-client-card="claude-code">
                 <div class="client-head">
-                  <span class="client-mark" aria-hidden="true">&gt;_</span>
                   <span class="client-detected" id="claude-code-detected">
                     <span class="client-dot" aria-hidden="true"></span>
                     <span class="client-detected-label" id="claude-code-detected-label"></span>
                   </span>
                 </div>
                 <h2>Claude Code</h2>
-                <p>Claude i terminalen, i IDE-en eller i en app som bygger på Claude Code.</p>
+                <p>Claude i terminalen eller i kodeeditoren.</p>
                 <p class="client-status" id="claude-code-status"></p>
                 <div class="client-actions">
                   <button
@@ -163,7 +151,7 @@
                   ></button>
                   <button
                     type="button"
-                    class="secondary disconnect"
+                    class="text-button disconnect"
                     data-client-remove="claude-code"
                     hidden
                   ></button>
@@ -171,14 +159,16 @@
               </article>
               <article class="client" data-client-card="codex">
                 <div class="client-head">
-                  <span class="client-mark" aria-hidden="true">↗</span>
                   <span class="client-detected" id="codex-detected">
                     <span class="client-dot" aria-hidden="true"></span>
                     <span class="client-detected-label" id="codex-detected-label"></span>
                   </span>
                 </div>
                 <h2>ChatGPT / Codex</h2>
-                <p>Lokal Codex-kjøring i desktopappen, CLI eller IDE.</p>
+                <p>
+                  Velg Codex og This computer i ChatGPT-appen. Virker også i terminal og
+                  kodeeditor.
+                </p>
                 <p class="client-status" id="codex-status"></p>
                 <div class="client-actions">
                   <button
@@ -189,63 +179,54 @@
                   ></button>
                   <button
                     type="button"
-                    class="secondary disconnect"
+                    class="text-button disconnect"
                     data-client-remove="codex"
                     hidden
                   ></button>
                 </div>
               </article>
             </div>
-            <p class="note">
-              Vanlig nett- og mobilchat kan ikke nå denne lokale koblingen direkte. Innhold
-              assistenten leser, kan sendes til AI-leverandøren du bruker.
-            </p>
             <div class="footer">
               <button class="text-button next" data-next="1">Tilbake</button
-              ><button class="primary next" data-next="3">Fortsett til test</button>
+              ><button class="primary next" data-next="3">Neste</button>
             </div>
           </section>
           <section id="step-3" aria-labelledby="title-3" hidden>
-            <p class="eyebrow">Siste steg</p>
-            <h1 id="title-3" tabindex="-1">Prøv forbindelsen.</h1>
+            <h1 id="title-3" tabindex="-1">Test forbindelsen</h1>
             <p class="intro">
-              Testen starter MCP-serveren og kontrollerer at den svarer med leseverktøy. Den henter
-              ingen beskjeder.
+              Sjekker at den lokale serveren svarer med leseverktøy. Ingen beskjeder blir hentet.
             </p>
-            <button id="test" class="primary">Test forbindelsen</button>
+            <button id="test" class="primary">Kjør test</button>
             <div id="test-result" class="success-panel" hidden>
-              <h2>Forbindelsen virker.</h2>
-              <p>
-                Start AI-appen på nytt, eller åpne en ny samtale i Claude Code, og velg
-                familiekilder-mcp i en lokal samtale.
-              </p>
-              <blockquote>
-                Les de nye beskjedene. Forklar på språket mitt hva jeg må gjøre, og hvilke frister
-                som gjelder.
-              </blockquote>
-              <p>
-                Du kan avslutte oppsettet nå. AI-klienten starter MCP-serveren når den trenger den.
-              </p>
+              <h2>Den lokale serveren svarer</h2>
+              <p id="test-missing" class="notice" role="status" hidden></p>
+              <button id="test-fix" type="button" class="primary" hidden></button>
+              <div id="test-next">
+                <p>Start AI-appen på nytt og spør den om beskjedene dine. Eksempel:</p>
+                <blockquote>
+                  Les de nye beskjedene. Fortell på språket mitt hva jeg må gjøre, og hvilke frister
+                  som gjelder.
+                </blockquote>
+                <p>Du kan avslutte veiviseren nå. AI-appen starter koblingen selv ved behov.</p>
+              </div>
             </div>
             <div class="footer">
               <button class="text-button next" data-next="2">Tilbake</button
-              ><button id="finish" class="secondary">Avslutt oppsett</button>
+              ><button id="finish" class="secondary">Avslutt</button>
             </div>
           </section>
-          <noscript
-            ><p>Oppsettet trenger JavaScript for å vise tjenester og åpne innlogging.</p></noscript
-          >
+          <noscript><p>Slå på JavaScript for å bruke veiviseren.</p></noscript>
         </main>
       </div>
       <footer class="page-footer">
         <span id="version">familiekilder-mcp</span><span id="data-root"></span
-        ><span>Innlogging lokalt. Bare lesing.</span>
+        ><span>Innlogginger lagres lokalt. Bare lesing.</span>
       </footer>
     </div>
     <dialog id="login-dialog" aria-labelledby="login-title">
       <form id="login-form">
         <h2 id="login-title">Koble til tjenesten</h2>
-        <p>Innloggingen skjer i nettleseren. BankID og telefonbekreftelser gjør du selv.</p>
+        <p>Du logger inn i et eget nettleservindu. BankID godkjenner du selv.</p>
         <div id="municipality-field" class="field" hidden>
           <label for="municipality">Kommune</label>
           <input
@@ -256,59 +237,56 @@
           />
           <datalist id="municipalities"></datalist>
           <p id="municipality-hint">
-            Skriv navnet på kommunen eller den som driver barnehagen, og velg fra listen.
+            Skriv inn kommunen eller barnehageeieren og velg fra listen.
           </p>
           <p id="municipality-warning" class="field-warning" hidden>
-            Bytter du kommune, logges du ut av Flyt med en gang. Det gjelder også om du avbryter den
-            nye innloggingen.
+            Bytter du kommune, logges du ut av Flyt med en gang, også om du avbryter.
           </p>
         </div>
         <p id="renewal-warning" class="field-warning" hidden>
-          Tjenesten har fått et nytt innebygd appoppsett. Det tas i bruk nå, og da logges du ut av
-          tjenesten med en gang. Det gjelder også om du avbryter den nye innloggingen.
+          Tjenesten har fått nytt appoppsett. Du logges ut med en gang for å ta det i bruk, også om
+          du avbryter.
         </p>
         <p id="login-error" class="field-error" role="alert" hidden></p>
         <label id="consent-label" class="checkbox"
-          ><input id="consent" type="checkbox" />Jeg ønsker å bruke denne uoffisielle koblingen. Den
-          lokale innloggingen kan gi mer tilgang enn dette verktøyet bruker.</label
+          ><input id="consent" type="checkbox" />Jeg vil bruke denne uoffisielle koblingen.
+          Innloggingen kan gi mer tilgang enn verktøyet bruker.</label
         >
         <label id="replace-label" class="checkbox" hidden
           ><input id="replace" type="checkbox" />Erstatt den eksisterende innloggingen<span
             id="replace-when"
           >
-            hvis den nye innloggingen lykkes</span
+            hvis den nye lykkes</span
           >.</label
         >
         <div class="actions">
-          <button type="button" id="dismiss-login" class="secondary">Tilbake</button
-          ><button type="submit" class="primary">Åpne innlogging</button>
+          <button type="button" id="dismiss-login" class="secondary">Avbryt</button
+          ><button type="submit" class="primary">Logg inn</button>
         </div>
       </form>
     </dialog>
     <dialog id="token-dialog" aria-labelledby="token-title">
       <form id="token-form">
         <h2 id="token-title">Koble til med token</h2>
-        <p>Tjenesten kobles til med et personlig tilgangstoken som du lager selv.</p>
+        <p>Lag et personlig tilgangstoken hos Hoopit og lim det inn under.</p>
         <a
           id="token-page"
           class="secondary token-page"
           href="https://id.hoopit.io/security/access-tokens/"
           target="_blank"
           rel="noreferrer"
-          >Åpne tokensiden hos Hoopit</a
+          >Åpne tokensiden</a
         >
         <ol class="token-steps">
-          <li>Logg inn hos Hoopit på siden som åpnes.</li>
+          <li>Logg inn hos Hoopit.</li>
           <li>Skriv «familiekilder» i «Navn».</li>
           <li>
             Under «Dine» krysser du av for «Se aktivitetene og invitasjonene dine, og barnas»,
             «Svare på invitasjoner for deg selv og barna dine» og «Se innlegg og kommentarer i
-            gruppene dine». Boksene under «Som administrator» trengs ikke.
+            gruppene dine». Hopp over «Som administrator».
           </li>
-          <li>
-            Velg hvor lenge tokenet skal virke i «Utløper om». Når det har utløpt, lager du et nytt.
-          </li>
-          <li>Trykk «Opprett et token», og kopier tokenet. Det vises bare én gang.</li>
+          <li>Velg varighet under «Utløper om».</li>
+          <li>Velg «Opprett et token» og kopier det. Tokenet vises bare én gang.</li>
           <li>Lim det inn her.</li>
         </ol>
         <div class="field">
@@ -323,11 +301,11 @@
         </div>
         <p id="token-error" class="field-error" role="status" aria-live="polite" hidden></p>
         <label id="token-replace-label" class="checkbox" hidden
-          ><input id="token-replace" type="checkbox" />Erstatt tokenet som er lagret.</label
+          ><input id="token-replace" type="checkbox" />Erstatt lagret token.</label
         >
         <div class="actions">
-          <button type="button" id="dismiss-token" class="secondary">Tilbake</button
-          ><button type="submit" id="token-submit" class="primary">Kontroller og lagre</button>
+          <button type="button" id="dismiss-token" class="secondary">Avbryt</button
+          ><button type="submit" id="token-submit" class="primary">Lagre</button>
         </div>
       </form>
     </dialog>

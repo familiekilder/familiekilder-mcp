@@ -220,7 +220,7 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                 pages_page.wait_for(
                     "document.readyState === 'complete'"
                     " && document.getElementById('check-panel')?.dataset.state === 'idle'"
-                    " && document.getElementById('check-button')?.textContent.trim() === 'Koble til oppsettet'"
+                    " && document.getElementById('check-button')?.textContent.trim() === 'Koble til'"
                 )
                 self.assertEqual(pages_page.target_id, pages_target_id)
 
@@ -257,7 +257,7 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                 self.assertTrue(browser_choice_file.exists(), "login-browser.json was not written")
 
                 # Connect fictional Hoopit token through the token dialog on the remote page.
-                pages_page.click_text("#services article.service button", "Koble til med token")
+                pages_page.click_text("#services article.service button", "Legg inn token")
                 pages_page.wait_for("document.getElementById('token-dialog').open === true")
                 pages_page.fill("#token", fake_hoopit.TOKEN)
                 pages_page.click("#token-submit")
@@ -268,13 +268,13 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                         const h = card.querySelector('h2');
                         if (h && h.textContent.trim() === 'Hoopit') {
                           const s = card.querySelector('.status');
-                          return s && s.textContent.trim() === 'Token lagret';
+                          return s && s.textContent.trim() === 'Koblet til';
                         }
                       }
                       return false;
                     })()"""
                 )
-                self.assertEqual(self._hoopit_status(pages_page), "Token lagret")
+                self.assertEqual(self._hoopit_status(pages_page), "Koblet til")
 
                 # Step 2 shows detected AI apps without auto-installing; connect and remove are explicit.
                 (self.home / ".claude").mkdir(exist_ok=True)
@@ -283,7 +283,7 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                 pages_page.wait_for(
                     "document.querySelector('[data-client-card=\"claude-code\"]').dataset.detected === 'true'"
                     " && document.getElementById('claude-code-detected-label').textContent.trim() === 'Funnet'"
-                    " && document.getElementById('claude-code-status').textContent.trim() === 'Ikke koblet til ennå.'"
+                    " && document.getElementById('claude-code-status').textContent.trim() === 'Ikke koblet til'"
                 )
                 # Detected app is NOT registered automatically; undetected apps show red dot and no action button.
                 self.assertFalse((self.home / ".claude.json").exists())
@@ -309,10 +309,10 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                     )
                 )
 
-                # Explicit connect on detected Claude Code writes ~/.claude.json and reveals "Fjern kobling".
+                # Explicit connect on detected Claude Code writes ~/.claude.json and reveals "Koble fra".
                 pages_page.click('button.connect[data-client="claude-code"]')
                 pages_page.wait_for(
-                    "document.getElementById('claude-code-status').textContent.trim() === 'Koblet til.'"
+                    "document.getElementById('claude-code-status').textContent.trim() === 'Koblet til'"
                     " && !document.querySelector('button.disconnect[data-client-remove=\"claude-code\"]').hidden"
                 )
                 self.assertTrue((self.home / ".claude.json").is_file())
@@ -324,7 +324,7 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                 # Explicit remove from the remote wizard uninstalls familiekilder-mcp from ~/.claude.json.
                 pages_page.click('button.disconnect[data-client-remove="claude-code"]')
                 pages_page.wait_for(
-                    "document.getElementById('claude-code-status').textContent.trim() === 'Ikke koblet til ennå.'"
+                    "document.getElementById('claude-code-status').textContent.trim() === 'Ikke koblet til'"
                     " && document.querySelector('button.disconnect[data-client-remove=\"claude-code\"]').hidden"
                     " && !document.querySelector('button.connect[data-client=\"claude-code\"]').hidden"
                 )
@@ -341,7 +341,7 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                 )
                 pages_page.click('button.connect[data-client="codex"]')
                 pages_page.wait_for(
-                    "document.getElementById('codex-status').textContent.trim() === 'Koblet til.'"
+                    "document.getElementById('codex-status').textContent.trim() === 'Koblet til'"
                     " && !document.querySelector('button.disconnect[data-client-remove=\"codex\"]').hidden"
                 )
                 self.assertTrue((self.home / ".codex" / "config.toml").is_file())
@@ -356,7 +356,7 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                     " && document.getElementById('check-panel').dataset.state === 'no-contact'"
                 )
                 self.assertIn(
-                    "Vi får ikke kontakt",
+                    "Får ikke kontakt",
                     pages_page.evaluate("document.getElementById('status-title').textContent"),
                 )
                 self.assertTrue(
@@ -458,7 +458,7 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                 self._wait_for_remote_wizard_ready(pages_page)
                 self.assertEqual(pages_page.target_id, pages_target_id)
 
-                self.assertEqual(self._hoopit_status(pages_page), "Token lagret")
+                self.assertEqual(self._hoopit_status(pages_page), "Koblet til")
                 self.assertEqual(
                     pages_page.evaluate("document.getElementById('login-browser').value"),
                     chosen_browser,
@@ -473,7 +473,7 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                     pages_page.evaluate(
                         "document.getElementById('codex-status').textContent.trim()"
                     ),
-                    "Koblet til.",
+                    "Koblet til",
                 )
                 self.assertFalse(
                     pages_page.evaluate(
@@ -484,9 +484,9 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                 # Reloading while permission is granted and wizard is running auto-connects with 0 clicks.
                 pages_page.reload()
                 self._wait_for_remote_wizard_ready(pages_page)
-                self.assertEqual(self._hoopit_status(pages_page), "Token lagret")
+                self.assertEqual(self._hoopit_status(pages_page), "Koblet til")
 
-                # Clicking "Avslutt oppsett" shuts down the wizard cleanly and shows closed-view.
+                # Clicking "Avslutt" shuts down the wizard cleanly and shows closed-view.
                 pages_page.click("#close")
                 pages_page.wait_for(
                     "document.getElementById('closed-view').hidden === false"
@@ -533,13 +533,17 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                     "blokkert",
                     pages_page.evaluate("document.getElementById('status-denied').textContent"),
                 )
-                self.assertTrue(
+                # Blocked local access offers the direct link and alternate-address note in the card.
+                self.assertFalse(
                     pages_page.evaluate("document.getElementById('continue-link').hidden")
                 )
+                self.assertFalse(
+                    pages_page.evaluate("document.getElementById('other-address-note').hidden")
+                )
 
-                # Direct link still opens the wizard even when loopback permission is denied.
+                # Card link still opens the wizard even when loopback permission is denied.
                 known_targets = browser.target_ids()
-                pages_page.click("#direct-link")
+                pages_page.click("#continue-link")
                 wizard_page = browser.wait_for_new_page(
                     known_targets, url_prefix=f"{local_origin}/"
                 )
@@ -677,7 +681,7 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                 self.assertGreaterEqual(elapsed, 4.5)
                 self.assertLess(elapsed, 11.0)
                 self.assertIn(
-                    "Vi får ikke kontakt",
+                    "Får ikke kontakt",
                     pages_page.evaluate("document.getElementById('status-title').textContent"),
                 )
                 self.assertTrue(
@@ -980,7 +984,7 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                 )
 
                 # Store a Hoopit token in Profile A so "Bytt token" becomes available.
-                pages_page.click_text("#services article.service button", "Koble til med token")
+                pages_page.click_text("#services article.service button", "Legg inn token")
                 pages_page.wait_for("document.getElementById('token-dialog').open === true")
                 pages_page.fill("#token", fake_hoopit.TOKEN)
                 pages_page.click("#token-submit")
@@ -991,7 +995,7 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                         const h = card.querySelector('h2');
                         if (h && h.textContent.trim() === 'Hoopit') {
                           const s = card.querySelector('.status');
-                          return s && s.textContent.trim() === 'Token lagret';
+                          return s && s.textContent.trim() === 'Koblet til';
                         }
                       }
                       return false;

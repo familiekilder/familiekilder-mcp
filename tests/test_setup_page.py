@@ -454,7 +454,6 @@ function createHarness(options = {}) {
     'connect-view': createFakeElement('connect-view', { hidden: false }),
     'wizard-view': createFakeElement('wizard-view', { hidden: true }),
     'closed-view': createFakeElement('closed-view', { hidden: true }),
-    'page-label': createFakeElement('page-label', { hidden: false }),
     'local-label': createFakeElement('local-label', { hidden: true }),
     'version': createFakeElement('version', { textContent: 'familiekilder-mcp' }),
     'data-root': createFakeElement('data-root', { textContent: '' }),
@@ -473,7 +472,7 @@ function createHarness(options = {}) {
       rel: 'noopener noreferrer',
       textContent: 'Åpne lokal veiviser',
     }),
-    'check-button': createFakeElement('check-button', { textContent: 'Koble til oppsettet' }),
+    'check-button': createFakeElement('check-button', { textContent: 'Koble til' }),
     'other-address-note': createFakeElement('other-address-note', { hidden: true }),
     'install-section': createFakeElement('install-section'),
     'platform-tabs': createFakeElement('platform-tabs', { hidden: true }),
@@ -723,7 +722,7 @@ async function testIdleClickAndFullHandshake() {
   assert.equal(h.elements['connect-view'].hidden, false);
   assert.equal(h.elements['wizard-view'].hidden, true);
   assert.equal(h.elements['check-panel'].dataset.state, 'idle');
-  assert.equal(h.elements['check-button'].textContent, 'Koble til oppsettet');
+  assert.equal(h.elements['check-button'].textContent, 'Koble til');
   assert.equal(h.elements['continue-link'].hidden, true);
   assert.equal(h.elements['other-address-note'].hidden, true);
   assert.equal(h.elements['copy-message'].hidden, false);
@@ -764,7 +763,6 @@ async function testIdleClickAndFullHandshake() {
 
   assert.equal(h.elements['connect-view'].hidden, true);
   assert.equal(h.elements['wizard-view'].hidden, false);
-  assert.equal(h.elements['page-label'].hidden, true);
   assert.equal(h.elements['local-label'].hidden, false);
   assert.equal(h.elements['check-panel'].dataset.state, 'connected');
   assert.equal(h.elements['check-panel'].getAttribute('aria-busy'), null);
@@ -806,10 +804,14 @@ async function testDeniedPermission() {
   assert.equal(h.elements['check-panel'].dataset.state, 'no-contact');
   assert.equal(
     h.elements['status-title'].textContent,
-    'Vi får ikke kontakt med Familiekilder på denne maskinen',
+    'Kan ikke koble til fra denne siden',
   );
   assert.equal(h.elements['status-denied'].hidden, false);
-  assert.equal(h.elements['continue-link'].hidden, true);
+  // Blocked local access: the direct link leads on, not the install command.
+  assert.equal(h.elements['continue-link'].hidden, false);
+  assert.equal(h.elements['other-address-note'].hidden, false);
+  assert.equal(h.elements['status-detail'].hidden, true);
+  assert.equal(h.elements['check-button'].className, 'secondary');
   assert.ok(h.permissionQueries.length >= 2, 'Permission should be re-read after failure');
 }
 
@@ -1226,7 +1228,7 @@ async function testClipboardSuccessAndFailure() {
   assert.equal(hOk.clipboardWrites[0], AGENT_MESSAGE);
   assert.ok(!hOk.clipboardWrites[0].includes('`'));
   assert.equal(hOk.elements['copy-feedback'].hidden, false);
-  assert.equal(hOk.elements['copy-feedback'].textContent, 'Beskjeden er kopiert.');
+  assert.equal(hOk.elements['copy-feedback'].textContent, 'Kopiert.');
 
   // Clipboard rejects: falls back to selecting the text node contents.
   const hFail = createHarness({
@@ -1240,7 +1242,7 @@ async function testClipboardSuccessAndFailure() {
   assert.equal(hFail.elements['copy-feedback'].hidden, false);
   assert.equal(
     hFail.elements['copy-feedback'].textContent,
-    'Beskjeden er merket. Kopier den med Ctrl+C eller Cmd+C.',
+    'Merket. Kopier med Ctrl+C eller Cmd+C.',
   );
 
   // Missing clipboard API: also selects the text cleanly.
@@ -1291,7 +1293,7 @@ async function testInstallPlatformTabsAndCopy() {
   await flushMicrotasks();
   assert.equal(hUnix.clipboardWrites[0], INSTALL_COMMAND_UNIX);
   assert.equal(hUnix.elements['copy-install-feedback'].hidden, false);
-  assert.equal(hUnix.elements['copy-install-feedback'].textContent, 'Kommandoen er kopiert.');
+  assert.equal(hUnix.elements['copy-install-feedback'].textContent, 'Kopiert.');
 
   // Switching to Windows hides Unix panel, clears feedback, and copies install.ps1 command.
   hUnix.elements['platform-windows'].click();
@@ -1319,7 +1321,7 @@ async function testInstallPlatformTabsAndCopy() {
   assert.equal(hWin.selection.ranges[0].node.id, 'install-command-windows');
   assert.equal(
     hWin.elements['copy-install-feedback'].textContent,
-    'Kommandoen er merket. Kopier den med Ctrl+C eller Cmd+C.',
+    'Merket. Kopier med Ctrl+C eller Cmd+C.',
   );
 }
 

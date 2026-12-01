@@ -235,8 +235,7 @@ slik:
   eller ta porten før veiviseren starter; andre OS-brukere regnes som betrodde
   i første versjon. Navigasjonsunntaket på `/` gjør også at ethvert nettsted kan
   åpne veiviseren i en ny fane uten å lese den, og i teorien prøve en
-  ettklikksfelle (dobbeltklikkfelle) mot en knapp som «Slå av» eller «Avslutt
-  oppsett». Innlogging krever derimot dialog og eksplisitte avkryssinger; en
+  ettklikksfelle (dobbeltklikkfelle) mot en knapp som «Slå av» eller «Avslutt». Innlogging krever derimot dialog og eksplisitte avkryssinger; en
   sperre som ignorerer første klikk etter fokusbytte ville også truffet «Jeg er
   logget inn» og er derfor ikke lagt inn.
 
