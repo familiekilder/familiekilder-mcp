@@ -160,7 +160,7 @@ def _read_marker(root: Path) -> dict[str, Any] | None:
 
 def _probe_status(
     port: int, instance_id: str, *, timeout: float = PROBE_TIMEOUT_SECONDS
-) -> tuple[int | None, dict[str, Any] | None]:
+) -> tuple[int | None, dict[str, Any] | None, bool]:
     """Query local /status with X-Setup-Instance, without proxies or redirects."""
 
     connection = HTTPConnection("127.0.0.1", port, timeout=max(0.1, timeout))
@@ -176,19 +176,20 @@ def _probe_status(
         response = connection.getresponse()
         raw = response.read(4096)
         status = response.status
+        local_only = response.getheader("X-Setup-Local-Only") == "1"
     except (OSError, HTTPException):
-        return None, None
+        return None, None, False
     finally:
         connection.close()
     if status != 200:
-        return status, None
+        return status, None, local_only
     try:
         body = json.loads(raw)
     except (ValueError, UnicodeDecodeError):
-        return status, None
+        return status, None, local_only
     if not isinstance(body, dict):
-        return status, None
-    return status, body
+        return status, None, local_only
+    return status, body, local_only
 
 
 class SetupServer(ThreadingHTTPServer):
@@ -203,10 +204,12 @@ class SetupServer(ThreadingHTTPServer):
         service=None,
         root_source=None,
         instance_id: str | None = None,
+        allow_pages_api: bool = True,
     ):
         self.service = service or SetupService(root, root_source=root_source)
         self.token = secrets.token_urlsafe(32)
         self.instance_id = instance_id or secrets.token_urlsafe(24)
+        self.allow_pages_api = allow_pages_api
         self.closing_event = threading.Event()
         super().__init__(("127.0.0.1", port), Handler)
         self.origin = f"http://127.0.0.1:{self.server_port}"
@@ -300,9 +303,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         origin_ok, origin = self._single_header("Origin")
         pages_origin = setup_page.PAGES_ORIGIN
-        if not origin_ok or (
-            origin is not None and origin not in {pages_origin, self.server.origin}
-        ):
+        allowed_origins = (
+            {pages_origin, self.server.origin}
+            if self.server.allow_pages_api
+            else {self.server.origin}
+        )
+        if not origin_ok or (origin is not None and origin not in allowed_origins):
             self._reply(
                 403,
                 {"error": "Åpne oppsettet i det opprinnelige nettleservinduet."},
@@ -326,8 +332,10 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         headers = dict(base_headers)
-        if origin == pages_origin:
+        if origin == pages_origin and self.server.allow_pages_api:
             headers["Access-Control-Allow-Origin"] = pages_origin
+        if origin is None and instance is not None and not self.server.allow_pages_api:
+            headers["X-Setup-Local-Only"] = "1"
         if instance is not None and not hmac.compare_digest(
             instance.encode(), self.server.instance_id.encode()
         ):
@@ -352,6 +360,13 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(
                 403,
                 {"error": "Oppsettet er bare tilgjengelig på denne maskinen."},
+                extra_headers=base_headers,
+            )
+            return
+        if not self.server.allow_pages_api:
+            self._reply(
+                403,
+                {"error": "Åpne oppsettet i det opprinnelige nettleservinduet."},
                 extra_headers=base_headers,
             )
             return
@@ -406,6 +421,13 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(
                 403,
                 {"error": "Oppsettet er bare tilgjengelig på denne maskinen."},
+                extra_headers=base_headers,
+            )
+            return
+        if not self.server.allow_pages_api:
+            self._reply(
+                403,
+                {"error": "Forespørselen er ikke tillatt."},
                 extra_headers=base_headers,
             )
             return
@@ -492,7 +514,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
         if api:
             pages_origin = setup_page.PAGES_ORIGIN
-            if origin == pages_origin:
+            if self.server.allow_pages_api and origin == pages_origin:
                 raw_target = self._raw_target()
                 allowed_paths = (
                     _API_GET_PATHS
@@ -686,7 +708,7 @@ def _open_browser_after_ready(
     deadline = time.monotonic() + READY_WAIT_SECONDS
     while not closing.is_set() and time.monotonic() < deadline:
         remaining = deadline - time.monotonic()
-        status, body = _probe_status(port, instance_id, timeout=min(1.0, max(0.1, remaining)))
+        status, body, _ = _probe_status(port, instance_id, timeout=min(1.0, max(0.1, remaining)))
         if status == 200 and body and body.get("app") == setup_page.STATUS_APP:
             if not closing.is_set():
                 _open_url_safely(url)
@@ -707,21 +729,32 @@ def _bind_server(
     port: int | None,
     root_source: str | None,
     instance_id: str,
+    local: bool = False,
 ) -> tuple[SetupServer, bool]:
     """Bind SetupServer, retrying the fixed port on Windows before falling back to port 0."""
 
+    fixed_port = setup_page.SETUP_PORT
     if port is not None:
         return (
-            SetupServer(root, port=port, root_source=root_source, instance_id=instance_id),
+            SetupServer(
+                root,
+                port=port,
+                root_source=root_source,
+                instance_id=instance_id,
+                allow_pages_api=not local and port == fixed_port,
+            ),
             False,
         )
-    fixed_port = setup_page.SETUP_PORT
     deadline = time.monotonic() + WINDOWS_BIND_RETRY_SECONDS if _is_windows() else None
     while True:
         try:
             return (
                 SetupServer(
-                    root, port=fixed_port, root_source=root_source, instance_id=instance_id
+                    root,
+                    port=fixed_port,
+                    root_source=root_source,
+                    instance_id=instance_id,
+                    allow_pages_api=not local,
                 ),
                 False,
             )
@@ -732,7 +765,13 @@ def _bind_server(
                     time.sleep(min(WINDOWS_BIND_POLL_SECONDS, remaining))
                     continue
             return (
-                SetupServer(root, port=0, root_source=root_source, instance_id=instance_id),
+                SetupServer(
+                    root,
+                    port=0,
+                    root_source=root_source,
+                    instance_id=instance_id,
+                    allow_pages_api=False,
+                ),
                 True,
             )
 
@@ -757,7 +796,7 @@ def _reuse_running(
         marker = _read_marker(root)
         if marker is not None:
             remaining = max(0.1, deadline - time.monotonic())
-            status, body = _probe_status(
+            status, body, running_local_only = _probe_status(
                 marker["port"],
                 marker["instance"],
                 timeout=min(PROBE_TIMEOUT_SECONDS, remaining),
@@ -793,11 +832,13 @@ def _reuse_running(
                     )
                     return 1
                 print(f"Åpne lokalt oppsett: {origin}", flush=True)
-                if running_port == setup_page.SETUP_PORT:
+                if running_port == setup_page.SETUP_PORT and not running_local_only:
                     print(f"Fast oppsettsside: {setup_page.PAGES_URL}", flush=True)
                 if open_browser:
                     target_url = _target_browser_url(
-                        origin, running_port, local=local or port == 0
+                        origin,
+                        running_port,
+                        local=local or port == 0 or running_local_only,
                     )
                     opener = threading.Thread(
                         target=_open_url_safely, args=(target_url,), daemon=True
@@ -863,7 +904,11 @@ def serve(
         instance_id = secrets.token_urlsafe(24)
         try:
             server, fell_back = _bind_server(
-                root, port=port, root_source=root_source, instance_id=instance_id
+                root,
+                port=port,
+                root_source=root_source,
+                instance_id=instance_id,
+                local=local,
             )
         except _PortBusyError:
             print(
@@ -888,7 +933,7 @@ def serve(
                 )
                 print(f"Åpne lokalt oppsett: {active.origin}", flush=True)
                 fixed_port = setup_page.SETUP_PORT
-                if actual_port == fixed_port:
+                if active.allow_pages_api:
                     print(f"Fast oppsettsside: {setup_page.PAGES_URL}", flush=True)
                 elif fell_back:
                     print(

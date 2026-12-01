@@ -43,7 +43,8 @@
   border-left-color: var(--blue);
 }
 
-.status-card[data-state='no-contact'] {
+.status-card[data-state='no-contact'],
+.status-card[data-state='embedded'] {
   border-left-color: var(--danger);
 }
 
@@ -63,7 +64,8 @@
   color: var(--green);
 }
 
-.status-card[data-state='no-contact'] .status-header h2 {
+.status-card[data-state='no-contact'] .status-header h2,
+.status-card[data-state='embedded'] .status-header h2 {
   color: var(--danger);
 }
 
@@ -85,7 +87,8 @@
   background: var(--green);
 }
 
-.status-card[data-state='no-contact'] .status-dot {
+.status-card[data-state='no-contact'] .status-dot,
+.status-card[data-state='embedded'] .status-dot {
   background: var(--danger);
 }
 

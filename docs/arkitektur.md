@@ -163,9 +163,10 @@ oppsettssiden `https://familiekilder.github.io/familiekilder-mcp/oppsett/`
 (publisert fra `pages/` med GitHub Pages). Selve veiviseren kjører direkte på
 denne siden og snakker med `http://127.0.0.1:28417` på brukerens egen maskin.
 Stopper den lokale prosessen, bytter samme fane tilbake til beskjeden som
-starter oppsettet igjen uten ny `pip`-installasjon, og våkner opp i samme fane
-så snart serveren svarer igjen. Innlogginger og økter lagres fortsatt bare
-lokalt på maskinen; nettleserinnlogging åpnes i et eget lokalt vindu.
+starter oppsettet igjen uten ny `pip`-installasjon, og kobler til igjen i samme
+fane når brukeren klikker «Prøv igjen» etter at serveren svarer igjen.
+Innlogginger og økter lagres fortsatt bare lokalt på maskinen;
+nettleserinnlogging åpnes i et eget lokalt vindu.
 
 Oppsettssiden deler veiviserkoden (`setup.js` og `setup.css`) med pakken i
 `src/familiekilder/data/setup/` (likheten kontrolleres av testene), har ingen
@@ -190,14 +191,20 @@ slik:
 - **CORS, preflight (`OPTIONS`) og `POST /api/session`.** Etter godkjent
   `/status` henter oppsettssiden prosessens `X-Setup-Token` via
   `POST /api/session` (`Content-Type: application/json`, som utløser CORS
-  preflight). `OPTIONS`, `POST /api/session` og kryssopprinnelses-kall til
-  `/api/*` godtas utelukkende for nøyaktig `Origin: PAGES_ORIGIN`, nøyaktig
-  `Host`, kjente API-stier uten spørrestreng og tillatte hoder (`Content-Type`,
+  preflight) og kontrollerer protokollversjonen også der. `OPTIONS`,
+  `POST /api/session` og kryssopprinnelses-kall til `/api/*` godtas bare når
+  serveren kjører på fast port `28417` uten `--local` (`allow_pages_api`), og
+  utelukkende for nøyaktig `Origin: PAGES_ORIGIN`, nøyaktig `Host`, kjente
+  API-stier uten spørrestreng og tillatte hoder (`Content-Type`,
   `X-Setup-Token`), uten credentials. Hvis en ny prosess har overtatt porten og
-  returnerer 403 på utløpt token, henter oppsettssiden nytt token automatisk.
-  Får oppsettssiden allerede `loopback-network`-tillatelse (`granted`), kobler
-  den til automatisk ved sideinnlasting; i `prompt`-tilstand venter den på klikk
-  så tillatelsesdialogen utløses i en brukerhandling.
+  returnerer 403 på utløpt token, lukker oppsettssiden åpne dialoger, tømmer
+  felter og avkryssinger, henter nytt token og laster den nye profilen på steg 1
+  med melding om å kontrollere datamappen. Får oppsettssiden allerede
+  `loopback-network`-tillatelse (`granted`), kobler den til automatisk ved
+  sideinnlasting; i `prompt`-tilstand venter den på klikk så tillatelsesdialogen
+  utløses i en brukerhandling. GitHub Pages sender ikke `X-Frame-Options` eller
+  `frame-ancestors`, så `oppsett.js` nekter å koble til eller vise veiviseren
+  dersom siden åpnes inne i en ramme (`window.top !== window.self`).
 - **Navigasjonsunntak for `GET /`.** Statiske filer på den lokale serveren gir
   aldri CORS-hoder. Vanlige kryssnettstedsforespørsler avvises fortsatt med 403,
   unntatt rå `GET /` uten `Origin` med nøyaktig én av hver av

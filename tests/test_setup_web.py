@@ -1194,6 +1194,63 @@ class StatusAndGuardTests(SetupServerCase):
         self.assertEqual(status, 403)
         self.assertNotIn("access-control-allow-origin", headers)
 
+    def test_local_only_server_rejects_pages_origin_on_status_options_session_and_api(self):
+        local_server = SetupServer(self.root, service=self.service, allow_pages_api=False)
+        thread = threading.Thread(target=local_server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 3)
+        self.addCleanup(local_server.server_close)
+        self.addCleanup(local_server.shutdown)
+        local_host = f"127.0.0.1:{local_server.server_port}"
+
+        def raw_local(method: str, path: str, headers: list[tuple[str, str]], body: bytes = b""):
+            lines = [f"{method} {path} HTTP/1.1"]
+            for name, value in headers:
+                lines.append(f"{name}: {value}")
+            if body:
+                lines.append(f"Content-Length: {len(body)}")
+            lines.append("Connection: close")
+            payload = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body
+            with socket.create_connection(("127.0.0.1", local_server.server_port), timeout=5) as sock:
+                sock.sendall(payload)
+                chunks = []
+                while chunk := sock.recv(65536):
+                    chunks.append(chunk)
+            head, _, response_body = b"".join(chunks).partition(b"\r\n\r\n")
+            head_lines = head.decode("latin-1").split("\r\n")
+            status_code = int(head_lines[0].split(" ", 2)[1])
+            resp_headers = {
+                k.strip().lower(): v.strip()
+                for line in head_lines[1:]
+                for k, _, v in (line.partition(":"),)
+            }
+            return status_code, resp_headers, response_body
+
+        pages_cases = [
+            ("status", "GET", "/status", [("Host", local_host), ("Origin", setup_page.PAGES_ORIGIN)], b""),
+            ("options_session", "OPTIONS", setup_page.SESSION_PATH, [("Host", local_host), ("Origin", setup_page.PAGES_ORIGIN), ("Access-Control-Request-Method", "POST"), ("Access-Control-Request-Headers", "content-type")], b""),
+            ("options_state", "OPTIONS", "/api/state", [("Host", local_host), ("Origin", setup_page.PAGES_ORIGIN), ("Access-Control-Request-Method", "GET"), ("Access-Control-Request-Headers", "x-setup-token")], b""),
+            ("post_session", "POST", setup_page.SESSION_PATH, [("Host", local_host), ("Origin", setup_page.PAGES_ORIGIN), ("Content-Type", "application/json")], b"{}"),
+            ("get_state_with_token", "GET", "/api/state", [("Host", local_host), ("Origin", setup_page.PAGES_ORIGIN), ("X-Setup-Token", local_server.token)], b""),
+            ("post_connect_with_token", "POST", "/api/connect", [("Host", local_host), ("Origin", setup_page.PAGES_ORIGIN), ("X-Setup-Token", local_server.token), ("Content-Type", "application/json")], b'{"client":"codex"}'),
+        ]
+        for name, method, path, req_headers, body in pages_cases:
+            with self.subTest(case=name):
+                status, headers, _ = raw_local(method, path, req_headers, body)
+                self.assertEqual(status, 403)
+                self.assertNotIn("access-control-allow-origin", headers)
+
+        # Same-origin and local CLI probes continue to work normally.
+        status, headers, _ = raw_local(
+            "GET", "/status", [("Host", local_host), ("X-Setup-Instance", local_server.instance_id)]
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("x-setup-local-only"), "1")
+        status, _, _ = raw_local(
+            "GET", "/api/state", [("Host", local_host), ("X-Setup-Token", local_server.token)]
+        )
+        self.assertEqual(status, 200)
+
     def test_cross_site_navigation_exception_only_allows_exact_root_get_and_sets_coop(self):
         nav_headers = [
             ("Host", self.host),
@@ -1558,16 +1615,31 @@ function makeNode(tag, id) {
   };
 }
 
-const okState = {
+class FakeAbortController {
+  constructor() {
+    this._listeners = new Set();
+    this.signal = {
+      aborted: false,
+      addEventListener: (type, fn) => { if (type === 'abort') this._listeners.add(fn); },
+    };
+  }
+  abort() {
+    if (this.signal.aborted) return;
+    this.signal.aborted = true;
+    for (const fn of Array.from(this._listeners)) fn();
+  }
+}
+
+const okState = (root = '~/familiekilder-remote', clients = []) => ({
   version: '1.0.0',
-  data_root: '~/familiekilder-remote',
+  data_root: root,
   services: [],
   job: null,
   tested: false,
-  clients: [],
+  clients,
   browsers: { installed: [], chosen: 'auto', used: null },
   dependencies: { browser: false, pdf: false, word: false },
-};
+});
 
 (async () => {
   const nodes = new Map();
@@ -1577,13 +1649,18 @@ const okState = {
   };
   let activeIntervals = 0;
   let nextInterval = 1;
+  let nextTimeout = 1;
+  const timeouts = new Map();
   let stateMode = 'ok';
-  let doctorCalls = 0;
+  let currentRoot = '~/profil-a';
+  let connectWrites = [];
   let disconnectCount = 0;
   let closedCount = 0;
   let expiredCount = 0;
   let resolveSlowConnect;
   let firstConnectPending = true;
+  let holdConnectClientsState = false;
+  let resolveDelayedClientState;
 
   const document = {
     getElementById: byId,
@@ -1598,17 +1675,36 @@ const okState = {
   const context = vm.createContext({
     document,
     window: win,
+    AbortController: FakeAbortController,
+    setTimeout(fn, ms) {
+      const id = nextTimeout++;
+      timeouts.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout(id) { timeouts.delete(id); },
     fetch(url, opts) {
       if (url === 'http://127.0.0.1:28417/api/state' && firstConnectPending) {
         firstConnectPending = false;
         return new Promise((resolve) => { resolveSlowConnect = resolve; });
       }
+      if (url === 'http://127.0.0.1:28417/api/state' && holdConnectClientsState) {
+        holdConnectClientsState = false;
+        return new Promise((resolve) => { resolveDelayedClientState = resolve; });
+      }
       if (url === 'http://127.0.0.1:28417/api/doctor') {
-        doctorCalls += 1;
         return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ text: 'OK', report: {} }) });
+      }
+      if (url === 'http://127.0.0.1:28417/api/connect') {
+        connectWrites.push(opts.headers['X-Setup-Token']);
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
       }
       if (url === 'http://127.0.0.1:28417/api/close') {
         return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
+      }
+      if (stateMode === 'stall') {
+        return new Promise((_resolve, reject) => {
+          opts.signal.addEventListener('abort', () => reject(new Error('Aborted')));
+        });
       }
       if (stateMode === '403-once') {
         stateMode = 'ok';
@@ -1617,7 +1713,7 @@ const okState = {
       if (stateMode === 'network') {
         return Promise.reject(new TypeError('Failed to fetch'));
       }
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(okState) });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(okState(currentRoot)) });
     },
     setInterval() { activeIntervals += 1; return nextInterval++; },
     clearInterval() { activeIntervals -= 1; },
@@ -1630,36 +1726,67 @@ const okState = {
     onDisconnect: () => { disconnectCount += 1; },
     onExpired: async () => {
       expiredCount += 1;
-      win.FamiliekilderSetup.setToken('tok-renewed');
+      currentRoot = '~/profil-b';
+      await win.FamiliekilderSetup.connect({
+        origin: 'http://127.0.0.1:28417',
+        token: 'tok-profile-b',
+        notice: 'Oppsettet på maskinen startet på nytt.',
+        ...callbacks,
+      });
       return true;
     },
     onClosed: () => { closedCount += 1; },
   };
 
-  // Race: first connect stalls, second connect supersedes it -> stale connect returns false and leaks no interval.
+  // 1. Competing initial connects: stale connect returns false and leaks no interval.
   const stalePromise = win.FamiliekilderSetup.connect({ origin: 'http://127.0.0.1:28417', token: 'tok-stale', ...callbacks });
   const liveOk = await win.FamiliekilderSetup.connect({ origin: 'http://127.0.0.1:28417', token: 'tok-live', ...callbacks });
   assert.equal(liveOk, true);
   assert.equal(activeIntervals, 1);
-  resolveSlowConnect({ ok: true, status: 200, json: () => Promise.resolve(okState) });
+  resolveSlowConnect({ ok: true, status: 200, json: () => Promise.resolve(okState('~/stale')) });
   assert.equal(await stalePromise, false);
   assert.equal(activeIntervals, 1);
+  assert.equal(byId('data-root').textContent, 'Datamappe: ~/profil-a');
 
-  // Silent 403 renewal in refresh() updates token and re-runs doctor.
-  const doctorBefore = doctorCalls;
+  // 2. Cross-session async race: delayed connectClients() from session A must NOT write to session B.
+  holdConnectClientsState = true;
+  const staleClientConnect = context.connectClients();
+  win.FamiliekilderSetup.disconnect();
+  currentRoot = '~/profil-b';
+  await win.FamiliekilderSetup.connect({ origin: 'http://127.0.0.1:28417', token: 'tok-session-b', ...callbacks });
+  resolveDelayedClientState({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve(okState('~/profil-a', [{ id: 'codex', detected: true, configured: false }])),
+  });
+  await staleClientConnect;
+  assert.deepEqual(connectWrites, []);
+
+  // 3. 403 process switch closes open credential dialog, wipes sensitive inputs, and loads new profile.
+  byId('token-dialog').showModal();
+  byId('token').value = 'secret-hoopit-token';
+  byId('token-replace').checked = true;
   stateMode = '403-once';
   await context.refresh();
   assert.equal(expiredCount, 1);
-  assert.ok(doctorCalls > doctorBefore);
-  assert.equal(nodes.get('error').hidden, true);
+  assert.equal(byId('token-dialog').open, false);
+  assert.equal(byId('token').value, '');
+  assert.equal(byId('token-replace').checked, false);
+  assert.equal(byId('data-root').textContent, 'Datamappe: ~/profil-b');
+  assert.ok(byId('info').textContent.includes('startet på nytt'));
 
-  // Network error triggers onDisconnect and clears polling interval.
-  stateMode = 'network';
-  await context.refresh();
+  // 4. Stalled background poll aborts on bounded timeout and triggers onDisconnect.
+  stateMode = 'stall';
+  const stalledPoll = context.refresh();
+  assert.equal(timeouts.size, 1);
+  const [entry] = Array.from(timeouts.values());
+  assert.equal(entry.ms, 5000);
+  entry.fn();
+  await stalledPoll;
   assert.equal(disconnectCount, 1);
   assert.equal(activeIntervals, 0);
 
-  // Reconnect and close -> calls onClosed without destroying #main children.
+  // 5. Reconnect and close -> calls onClosed without destroying #main children.
   stateMode = 'ok';
   byId('main').append(makeNode('section', 'step-1'));
   await win.FamiliekilderSetup.connect({ origin: 'http://127.0.0.1:28417', token: 'tok-final', ...callbacks });

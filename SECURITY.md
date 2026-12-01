@@ -64,14 +64,21 @@ Slik er grensen mellom nettleseren, oppsettssiden og den lokale serveren satt:
   aldri `*` og aldri credentials) eller serveren selv, og avviser
   `X-Setup-Instance` dersom `Origin` er til stede.
 - **CORS og sesjonsutveksling (`OPTIONS`, `POST /api/session` og `/api/*`).**
-  `OPTIONS`-preflight og kryssopprinnelses-kall til `/api/*` tillates bare for
+  `OPTIONS`-preflight og kryssopprinnelses-kall til `/api/*` tillates bare når
+  serveren kjører på fast port `28417` uten `--local`, og utelukkende for
   nøyaktig `Origin: https://familiekilder.github.io`, nøyaktig `Host`, kjente
   API-ruter uten spørrestreng og tillatte hoder (`Content-Type`,
   `X-Setup-Token`), uten credentials. `POST /api/session` (med
   `Content-Type: application/json`) gir ut prosessens `X-Setup-Token` utelukkende
   til `https://familiekilder.github.io`. Alle andre nettsteder avvises med 403
   uten `Access-Control-Allow-Origin`. Alle øvrige `/api/*`-kall krever både
-  riktig `Host`, godkjent `Origin` og per-prosess `X-Setup-Token`.
+  riktig `Host`, godkjent `Origin` og per-prosess `X-Setup-Token`. Bytter
+  prosessen token underveis (`403`), lukker oppsettssiden åpne dialoger og
+  tømmer felter og avkryssinger før den nye profilen vises.
+- **Rammevern på GitHub Pages.** GitHub Pages sender ikke `X-Frame-Options`
+  eller `Content-Security-Policy: frame-ancestors`. `oppsett.js` krever derfor
+  et toppnivåvindu (`window.top === window.self`) og forblir passiv uten å sende
+  lokale forespørsler dersom siden lastes i en `<iframe>`.
 - **Lokal reserve og navigasjonsunntak på `GET /`.** For Safari, avslått lokal
   tilgang, `--local` og opptatt port serverer den lokale prosessen fortsatt hele
   veiviseren på `http://127.0.0.1:28417/`. Toppnivå-navigasjon uten `Origin`

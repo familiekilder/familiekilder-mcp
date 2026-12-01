@@ -37,10 +37,32 @@
       'Du kan prøve igjen, åpne veiviseren direkte under, eller sende beskjeden under til AI-agenten.',
     disconnectedDetail:
       'Veiviseren på maskinen svarer ikke lenger. Send beskjeden under til AI-agenten for å starte den igjen, og klikk Prøv igjen.',
+    assetErrorTitle: 'Veiviseren kunne ikke lastes på denne siden',
+    assetErrorDetail:
+      'Veiviserskriptet ble ikke lastet inn. Last siden på nytt, eller åpne den lokale veiviseren direkte under.',
+    embeddedTitle: 'Åpne oppsettssiden i en egen fane',
+    embeddedDetail:
+      'Av sikkerhetshensyn kobler ikke oppsettssiden til maskinen når den vises inne i en ramme på et annet nettsted.',
+    restartedNotice:
+      'Oppsettet på maskinen startet på nytt. Kontroller datamappen nederst før du fortsetter.',
     noContactAction: 'Prøv igjen',
     copiedFeedback: 'Beskjeden er kopiert.',
     selectedFeedback: 'Beskjeden er merket. Kopier den med Ctrl+C eller Cmd+C.',
   };
+
+  function isEmbeddedInFrame() {
+    try {
+      if (typeof window === 'undefined' || !window) {
+        return false;
+      }
+      if ('top' in window && 'self' in window && window.top !== window.self) {
+        return true;
+      }
+      return Boolean(window.frameElement);
+    } catch (_error) {
+      return true;
+    }
+  }
 
   function byId(id) {
     return document.getElementById(id);
@@ -200,6 +222,7 @@
     denied.hidden = !options.denied;
     continueLink.hidden = state !== 'incompatible';
     otherAddress.hidden = state !== 'incompatible';
+    checkButton.hidden = state === 'embedded';
 
     if (state === 'idle') {
       title.textContent = TEXT.idleTitle;
@@ -217,9 +240,16 @@
       detail.textContent = isLegacy ? TEXT.incompatibleLegacyDetail : TEXT.incompatibleNewerDetail;
       checkButton.textContent = TEXT.incompatibleAction;
       checkButton.className = 'secondary';
+    } else if (state === 'embedded') {
+      title.textContent = TEXT.embeddedTitle;
+      detail.textContent = TEXT.embeddedDetail;
     } else if (state === 'no-contact') {
-      title.textContent = TEXT.noContactTitle;
-      detail.textContent = options.disconnected ? TEXT.disconnectedDetail : TEXT.noContactDetail;
+      title.textContent = options.assetError ? TEXT.assetErrorTitle : TEXT.noContactTitle;
+      detail.textContent = options.assetError
+        ? TEXT.assetErrorDetail
+        : options.disconnected
+          ? TEXT.disconnectedDetail
+          : TEXT.noContactDetail;
       checkButton.textContent = TEXT.noContactAction;
       checkButton.className = 'primary';
     }
@@ -264,7 +294,7 @@
     renderState('incompatible', { legacy: LEGACY_PROTOCOLS.includes(protocol) });
   }
 
-  async function requestSessionToken(signal) {
+  async function requestSession(signal) {
     const requestOptions = {
       method: 'POST',
       cache: 'no-store',
@@ -278,29 +308,54 @@
     }
     const response = await fetch(SESSION_URL, requestOptions);
     if (!response || !response.ok) {
-      return null;
+      return { status: 'failed' };
     }
     const payload = await response.json();
-    if (
-      !payload ||
-      typeof payload !== 'object' ||
-      typeof payload.token !== 'string' ||
-      !payload.token
-    ) {
-      return null;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return { status: 'failed' };
     }
-    return payload.token;
+    if (typeof payload.protocol !== 'number' || !Number.isInteger(payload.protocol)) {
+      return { status: 'failed' };
+    }
+    if (!SUPPORTED_PROTOCOLS.includes(payload.protocol)) {
+      return { status: 'incompatible', protocol: payload.protocol };
+    }
+    if (typeof payload.token !== 'string' || !payload.token) {
+      return { status: 'failed' };
+    }
+    return { status: 'ok', token: payload.token, protocol: payload.protocol };
+  }
+
+  function focusWasInsideWizard() {
+    const wizardView = byId('wizard-view');
+    const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
+    return Boolean(
+      wizardView &&
+        activeElement &&
+        typeof wizardView.contains === 'function' &&
+        wizardView.contains(activeElement),
+    );
   }
 
   async function handleWizardDisconnect() {
+    const wizardHadFocus = focusWasInsideWizard();
     cancelSessionRefresh();
     latestAttemptId += 1;
     const disconnectId = latestAttemptId;
     if (activeAttempt) {
       cleanupAttempt(activeAttempt, true);
     }
-    renderState('no-contact', { denied: false, disconnected: true });
+    // Prepare the visual state before revealing connect-view so there is no green flash,
+    // then update the live region text while visible so assistive tech announces it.
+    byId('check-panel').dataset.state = 'no-contact';
     showView('connect');
+    renderState('no-contact', { denied: false, disconnected: true });
+    if (wizardHadFocus) {
+      const checkButton = byId('check-button');
+      if (checkButton && typeof checkButton.focus === 'function') {
+        checkButton.focus();
+      }
+    }
     const permissionStatus = await queryPermission();
     if (disconnectId !== latestAttemptId) {
       return;
@@ -328,26 +383,81 @@
     if (refreshingSession) {
       return refreshingSession;
     }
+    const wizardHadFocus = focusWasInsideWizard();
     const sessionEpoch = latestAttemptId;
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     refreshController = controller;
+    const wizard = getWizardController();
+    // Treat a changed process token as a new connection: close dialogs and drop stale consent at once.
+    if (wizard && typeof wizard.disconnect === 'function') {
+      wizard.disconnect();
+    }
     refreshingSession = (async () => {
       const timerId = setTimeout(() => {
         if (controller) controller.abort();
       }, KNOWN_TIMEOUT_MS);
+      let session = { status: 'failed' };
       try {
-        const nextToken = await requestSessionToken(controller ? controller.signal : undefined);
-        if (sessionEpoch !== latestAttemptId) {
-          return false;
-        }
-        const wizard = getWizardController();
-        if (nextToken && wizard && typeof wizard.setToken === 'function') {
-          wizard.setToken(nextToken);
-          return true;
-        }
+        session = await requestSession(controller ? controller.signal : undefined);
       } catch (_error) {
-        // Fall through to disconnect if still current.
-      } finally {
+        session = { status: 'failed' };
+      }
+      if (sessionEpoch !== latestAttemptId) {
+        clearTimeoutSafe(timerId);
+        if (refreshController === controller) {
+          refreshController = null;
+        }
+        refreshingSession = null;
+        return false;
+      }
+      if (session.status === 'incompatible') {
+        clearTimeoutSafe(timerId);
+        if (refreshController === controller) {
+          refreshController = null;
+        }
+        refreshingSession = null;
+        byId('check-panel').dataset.state = 'incompatible';
+        showView('connect');
+        renderState('incompatible', { legacy: LEGACY_PROTOCOLS.includes(session.protocol) });
+        if (wizardHadFocus) {
+          const continueLink = byId('continue-link');
+          if (continueLink && typeof continueLink.focus === 'function') {
+            continueLink.focus();
+          }
+        }
+        return false;
+      }
+      if (session.status === 'ok' && wizard && typeof wizard.connect === 'function') {
+        try {
+          const connected = await wizard.connect({
+            origin: LOCAL_ORIGIN,
+            token: session.token,
+            signal: controller ? controller.signal : undefined,
+            notice: TEXT.restartedNotice,
+            onDisconnect: handleWizardDisconnect,
+            onExpired: handleWizardExpired,
+            onClosed: handleWizardClosed,
+          });
+          if (connected !== false && sessionEpoch === latestAttemptId) {
+            renderState('connected');
+            showView('wizard');
+            if (typeof wizard.focusCurrentStep === 'function') {
+              wizard.focusCurrentStep();
+            }
+            return true;
+          }
+        } catch (_error) {
+          if (sessionEpoch === latestAttemptId && typeof wizard.disconnect === 'function') {
+            wizard.disconnect();
+          }
+        } finally {
+          clearTimeoutSafe(timerId);
+          if (refreshController === controller) {
+            refreshController = null;
+          }
+          refreshingSession = null;
+        }
+      } else {
         clearTimeoutSafe(timerId);
         if (refreshController === controller) {
           refreshController = null;
@@ -356,10 +466,6 @@
       }
       if (sessionEpoch !== latestAttemptId) {
         return false;
-      }
-      const wizard = getWizardController();
-      if (wizard && typeof wizard.disconnect === 'function') {
-        wizard.disconnect();
       }
       await handleWizardDisconnect();
       return false;
@@ -375,8 +481,8 @@
       }
       attempt.finished = true;
       cleanupAttempt(attempt, false);
-      renderState('connected');
-      showView('wizard');
+      showView('connect');
+      renderState('no-contact', { assetError: true });
       return;
     }
     let connected;
@@ -457,6 +563,11 @@
   }
 
   function startCheck() {
+    if (isEmbeddedInFrame()) {
+      showView('connect');
+      renderState('embedded');
+      return;
+    }
     cancelSessionRefresh();
     if (activeAttempt) {
       cleanupAttempt(activeAttempt, true);
@@ -539,9 +650,9 @@
         attempt.promptHelpId = null;
         byId('status-prompt-help').hidden = true;
         scheduleAbortTimeout(attempt, KNOWN_TIMEOUT_MS);
-        let token;
+        let session;
         try {
-          token = await requestSessionToken(controller ? controller.signal : undefined);
+          session = await requestSession(controller ? controller.signal : undefined);
         } catch (_error) {
           await handleFailure(attempt);
           return;
@@ -549,11 +660,15 @@
         if (!isCurrent(attempt) || attempt.finished) {
           return;
         }
-        if (!token) {
+        if (session.status === 'incompatible') {
+          handleIncompatible(attempt, session.protocol);
+          return;
+        }
+        if (session.status !== 'ok') {
           await handleFailure(attempt);
           return;
         }
-        await finishConnect(attempt, token);
+        await finishConnect(attempt, session.token);
       },
       () => {
         handleFailure(attempt);
@@ -607,10 +722,15 @@
   function init() {
     byId('check-panel').hidden = false;
     byId('copy-message').hidden = false;
+    byId('copy-message').addEventListener('click', copyAgentMessage);
+    if (isEmbeddedInFrame()) {
+      showView('connect');
+      renderState('embedded');
+      return;
+    }
     showView('connect');
     renderState('idle');
     byId('check-button').addEventListener('click', startCheck);
-    byId('copy-message').addEventListener('click', copyAgentMessage);
     const reopenButton = byId('reopen-button');
     if (reopenButton) {
       reopenButton.addEventListener('click', reopenFromClosed);

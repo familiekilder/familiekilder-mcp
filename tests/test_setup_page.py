@@ -447,22 +447,33 @@ function createHarness(options = {}) {
 
   const wizardLog = [];
   let wizardCallbacks = null;
-  const wizardController = {
-    async connect(opts) {
-      wizardLog.push({ op: 'connect', origin: opts.origin, token: opts.token });
-      wizardCallbacks = opts;
-      if (options.wizardConnect) {
-        return options.wizardConnect(opts);
-      }
-      return undefined;
-    },
-    setToken(nextToken) {
-      wizardLog.push({ op: 'setToken', token: nextToken });
-    },
-    disconnect() {
-      wizardLog.push({ op: 'disconnect' });
-    },
-  };
+  const wizardController = options.missingWizardController
+    ? undefined
+    : {
+        async connect(opts) {
+          wizardLog.push({ op: 'connect', origin: opts.origin, token: opts.token, notice: opts.notice });
+          wizardCallbacks = opts;
+          if (options.wizardConnect) {
+            return options.wizardConnect(opts);
+          }
+          return true;
+        },
+        focusCurrentStep() {
+          wizardLog.push({ op: 'focusCurrentStep' });
+        },
+        disconnect() {
+          wizardLog.push({ op: 'disconnect' });
+        },
+      };
+
+  const focusedIds = [];
+  for (const el of Object.values(elements)) {
+    el.focus = () => {
+      focusedIds.push(el.id);
+      document.activeElement = el;
+    };
+    el.contains = (target) => target === el || (el.id === 'wizard-view' && target && target._inWizard);
+  }
 
   const selection = {
     ranges: [],
@@ -478,6 +489,7 @@ function createHarness(options = {}) {
 
   const document = {
     readyState: 'complete',
+    activeElement: null,
     getElementById(id) {
       assert.ok(Object.prototype.hasOwnProperty.call(elements, id), `Unknown element id: ${id}`);
       return elements[id];
@@ -603,11 +615,14 @@ function createHarness(options = {}) {
     Number,
   };
   sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  sandbox.top = options.embedded ? {} : sandbox;
   sandbox.globalThis = sandbox;
 
   vm.runInNewContext(jsSource, sandbox, { filename: 'oppsett.js' });
 
   return {
+    document,
     elements,
     events,
     fetchCalls,
@@ -615,6 +630,7 @@ function createHarness(options = {}) {
     selection,
     selectionLog,
     clipboardWrites,
+    focusedIds,
     timers,
     wizardLog,
     getWizardCallbacks: () => wizardCallbacks,
@@ -939,6 +955,23 @@ async function testForeignInvalidAndIncompatibleResponses() {
     assert.equal(h.elements['wizard-view'].hidden, true);
   }
 
+  // Valid /status (protocol 2) followed by incompatible /api/session (protocol 3) shows local fallback.
+  const hSessionMismatch = createHarness({
+    fetch: (url) => {
+      if (url === 'http://127.0.0.1:28417/status') {
+        return Promise.resolve(okJsonResponse({ app: 'familiekilder-mcp', protocol: 2 }));
+      }
+      return Promise.resolve(okJsonResponse({ token: 'tok-v3', protocol: 3 }));
+    },
+    permissions: () => Promise.resolve(createFakePermissionStatus('prompt')),
+  });
+  hSessionMismatch.elements['check-button'].click();
+  await flushMicrotasks();
+  assert.equal(hSessionMismatch.elements['check-panel'].dataset.state, 'incompatible');
+  assert.equal(hSessionMismatch.elements['continue-link'].hidden, false);
+  assert.equal(hSessionMismatch.elements['wizard-view'].hidden, true);
+  assert.equal(hSessionMismatch.wizardLog.filter((e) => e.op === 'connect').length, 0);
+
   // Valid /status followed by failed /api/session drops cleanly to no-contact.
   const hBadSession = createHarness({
     fetch: (url) => {
@@ -953,6 +986,35 @@ async function testForeignInvalidAndIncompatibleResponses() {
   await flushMicrotasks();
   assert.equal(hBadSession.elements['check-panel'].dataset.state, 'no-contact');
   assert.equal(hBadSession.elements['wizard-view'].hidden, true);
+
+  // Missing setup.js controller must keep connect-view + direct link visible and wizard hidden.
+  const hMissingScript = createHarness({
+    fetch: defaultRemoteFetch('tok-ok'),
+    permissions: () => Promise.resolve(createFakePermissionStatus('prompt')),
+    missingWizardController: true,
+  });
+  hMissingScript.elements['check-button'].click();
+  await flushMicrotasks();
+  assert.equal(hMissingScript.elements['connect-view'].hidden, false);
+  assert.equal(hMissingScript.elements['wizard-view'].hidden, true);
+  assert.equal(hMissingScript.elements['check-panel'].dataset.state, 'no-contact');
+  assert.ok(hMissingScript.elements['status-title'].textContent.includes('kunne ikke lastes'));
+}
+
+async function testEmbeddedFrameRefusesToConnect() {
+  const h = createHarness({
+    fetch: defaultRemoteFetch('tok-should-not-happen'),
+    permissions: () => Promise.resolve(createFakePermissionStatus('granted')),
+    embedded: true,
+  });
+  await flushMicrotasks();
+  assert.equal(h.fetchCalls.length, 0);
+  assert.equal(h.elements['check-panel'].dataset.state, 'embedded');
+  assert.equal(h.elements['check-button'].hidden, true);
+  assert.equal(h.elements['wizard-view'].hidden, true);
+  h.elements['check-button'].click();
+  await flushMicrotasks();
+  assert.equal(h.fetchCalls.length, 0);
 }
 
 async function testTwoQuickClicks() {
@@ -1046,21 +1108,25 @@ async function testDisconnectExpiredRefreshAndCloseLifecycle() {
   assert.equal(h.elements['wizard-view'].hidden, false);
   assert.equal(h.elements['connect-view'].hidden, true);
 
-  // Expired token triggers silent session refresh without leaving the wizard.
+  // Expired token treats the changed process as a new connection (disconnect + fresh connect with notice).
   currentToken = 'tok-b';
   const renewed = await h.getWizardCallbacks().onExpired();
   assert.equal(renewed, true);
   assert.equal(h.elements['wizard-view'].hidden, false);
-  assert.ok(h.wizardLog.some((entry) => entry.op === 'setToken' && entry.token === 'tok-b'));
+  const reconnectEntry = h.wizardLog.find((entry) => entry.op === 'connect' && entry.token === 'tok-b');
+  assert.ok(reconnectEntry, 'onExpired must reconnect via wizard.connect()');
+  assert.ok(reconnectEntry.notice && reconnectEntry.notice.includes('datamappen'));
 
-  // Wizard stops -> switches back to connect-view with disconnected guidance.
+  // Wizard stops while focus is inside wizard-view -> reveals connect-view and moves focus to check-button.
   mode = 'fail';
+  h.document.activeElement = { _inWizard: true };
   await h.getWizardCallbacks().onDisconnect();
   await flushMicrotasks();
   assert.equal(h.elements['wizard-view'].hidden, true);
   assert.equal(h.elements['connect-view'].hidden, false);
   assert.equal(h.elements['check-panel'].dataset.state, 'no-contact');
   assert.ok(h.elements['status-detail'].textContent.includes('svarer ikke lenger'));
+  assert.equal(h.document.activeElement, h.elements['check-button']);
 
   // Wizard starts again -> clicking Prøv igjen reconnects in the same tab.
   mode = 'ok';
@@ -1068,6 +1134,29 @@ async function testDisconnectExpiredRefreshAndCloseLifecycle() {
   h.elements['check-button'].click();
   await flushMicrotasks();
   assert.equal(h.elements['wizard-view'].hidden, false);
+
+  // Renewal with incompatible session protocol disconnects and shows local fallback.
+  let sessionProtocol = 3;
+  const hUpgrade = createHarness({
+    fetch: (url) => {
+      if (url === 'http://127.0.0.1:28417/status') {
+        return Promise.resolve(okJsonResponse({ app: 'familiekilder-mcp', protocol: 2 }));
+      }
+      return Promise.resolve(okJsonResponse({ token: 'tok-up', protocol: sessionProtocol }));
+    },
+    permissions: () => Promise.resolve(createFakePermissionStatus('prompt')),
+  });
+  sessionProtocol = 2;
+  hUpgrade.elements['check-button'].click();
+  await flushMicrotasks();
+  assert.equal(hUpgrade.elements['wizard-view'].hidden, false);
+  sessionProtocol = 3;
+  const upgradeResult = await hUpgrade.getWizardCallbacks().onExpired();
+  assert.equal(upgradeResult, false);
+  assert.equal(hUpgrade.elements['wizard-view'].hidden, true);
+  assert.equal(hUpgrade.elements['connect-view'].hidden, false);
+  assert.equal(hUpgrade.elements['check-panel'].dataset.state, 'incompatible');
+  assert.equal(hUpgrade.elements['continue-link'].hidden, false);
 
   // Closing the wizard shows closed-view, and clicking reopen returns to connect-view.
   h.getWizardCallbacks().onClosed();
@@ -1129,6 +1218,7 @@ async function main() {
     testUnsupportedPermissionsAndFallback,
     testTimeoutWhenGranted,
     testForeignInvalidAndIncompatibleResponses,
+    testEmbeddedFrameRefusesToConnect,
     testTwoQuickClicks,
     testDisconnectExpiredRefreshAndCloseLifecycle,
     testClipboardSuccessAndFailure,
@@ -1166,7 +1256,7 @@ class SetupPageStateMachineTests(unittest.TestCase):
             0,
             f"Node state-machine harness failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}",
         )
-        self.assertIn("ok 11", result.stdout)
+        self.assertIn("ok 12", result.stdout)
 
 
 if __name__ == "__main__":

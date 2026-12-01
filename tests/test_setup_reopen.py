@@ -374,6 +374,80 @@ class ServeLifecycleAndOrderTests(SetupReopenCase):
                 close_wizard(self.fixed_port)
                 thread.join(timeout=10)
 
+    def test_local_flag_and_non_fixed_port_disable_pages_api_and_reuse_stays_local(self) -> None:
+        def pages_status_and_session(port: int) -> tuple[int, int]:
+            conn = HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                conn.request(
+                    "GET",
+                    setup_page.STATUS_PATH,
+                    headers={"Host": f"127.0.0.1:{port}", "Origin": setup_page.PAGES_ORIGIN},
+                )
+                r1 = conn.getresponse()
+                r1.read()
+                conn.request(
+                    "POST",
+                    setup_page.SESSION_PATH,
+                    body=b"{}",
+                    headers={
+                        "Host": f"127.0.0.1:{port}",
+                        "Origin": setup_page.PAGES_ORIGIN,
+                        "Content-Type": "application/json",
+                    },
+                )
+                r2 = conn.getresponse()
+                r2.read()
+                return r1.status, r2.status
+            finally:
+                conn.close()
+
+        # Case 1: --local on fixed port rejects Pages and reuse stays local-only.
+        stdout1 = io.StringIO()
+        opened: list[str] = []
+        with (
+            patch.object(setup_page, "SETUP_PORT", self.fixed_port),
+            patch("webbrowser.open", side_effect=lambda url: opened.append(url) or True),
+        ):
+            t1 = threading.Thread(
+                target=lambda: self._run_into(stdout1, self.root, open_browser=False, local=True),
+                daemon=True,
+            )
+            t1.start()
+            wait_for_status(self.fixed_port)
+            wait_for_marker(self.root)
+            try:
+                self.assertNotIn(setup_page.PAGES_URL, stdout1.getvalue())
+                self.assertEqual(pages_status_and_session(self.fixed_port), (403, 403))
+
+                # Reusing without --local still opens local origin and never advertises Pages.
+                stdout_reuse = io.StringIO()
+                with contextlib.redirect_stdout(stdout_reuse):
+                    code = setup_web.serve(self.root, port=None, open_browser=True, local=False)
+                self.assertEqual(code, 0)
+                self.assertEqual(opened, [f"http://127.0.0.1:{self.fixed_port}"])
+                self.assertNotIn(setup_page.PAGES_URL, stdout_reuse.getvalue())
+            finally:
+                close_wizard(self.fixed_port)
+                t1.join(timeout=10)
+
+        # Case 2: non-default port (--port N) also disables Pages API even with local=False.
+        other_port = free_port()
+        stdout2 = io.StringIO()
+        with patch.object(setup_page, "SETUP_PORT", self.fixed_port):
+            t2 = threading.Thread(
+                target=lambda: self._run_into(
+                    stdout2, self.root, port=other_port, open_browser=False, local=False
+                ),
+                daemon=True,
+            )
+            t2.start()
+            wait_for_status(other_port)
+            try:
+                self.assertEqual(pages_status_and_session(other_port), (403, 403))
+            finally:
+                close_wizard(other_port)
+                t2.join(timeout=10)
+
     def _run_into(self, stream: io.StringIO, root: Path, **kwargs) -> int:
         with contextlib.redirect_stdout(stream):
             return setup_web.serve(root, **kwargs)

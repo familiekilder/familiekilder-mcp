@@ -23,14 +23,15 @@
   `familiekilder-mcp setup`. Hele veiviseren kjører nå direkte på den faste
   oppsettssiden og snakker med den lokale prosessen på `http://127.0.0.1:28417`.
   Stopper prosessen, bytter samme fane sømløst til beskjeden som starter
-  oppsettet på nytt uten `pip`, og våkner opp igjen i samme fane når prosessen
-  er tilbake. Den lokale serveren gir fortsatt hele veiviseren lokalt på
-  `http://127.0.0.1:28417/` som reserve for Safari, avslått lokal tilgang,
-  `--local` og opptatt port.
-  - Nye valg og oppførsel i `setup`: `--local` åpner veiviseren direkte lokalt i
-    stedet for oppsettssiden; `--port N` krever valgt port (feil og kode 1 hvis
-    opptatt); `--port 0` velger ledig port og åpner lokalt. Uten `--port`
-    prøves port `28417` (med opptil ti sekunders gjentak på Windows og
+  oppsettet på nytt uten `pip`, og kobler til igjen i samme fane når du klikker
+  «Prøv igjen» etter at prosessen er tilbake. Den lokale serveren gir fortsatt
+  hele veiviseren lokalt på `http://127.0.0.1:28417/` som reserve for Safari,
+  avslått lokal tilgang, `--local` og opptatt port.
+  - Nye valg og oppførsel i `setup`: `--local` åpner veiviseren direkte lokalt
+    og slår av CORS mot oppsettssiden på serveren; `--port N` krever valgt port
+    (feil og kode 1 hvis opptatt, og slår av CORS når porten ikke er `28417`);
+    `--port 0` velger ledig port og åpner lokalt. Uten `--port` prøves port
+    `28417` (med opptil ti sekunders gjentak på Windows og
     `SO_EXCLUSIVEADDRUSE`), med automatisk fallback til ledig port og direkte
     lokal åpning hvis porten er opptatt.
   - Én kjørende veiviser per datamappe med lås (`setup`) og privat markør

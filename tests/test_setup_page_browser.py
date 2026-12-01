@@ -824,6 +824,169 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                     self.assertNotEqual(child.get("url"), f"{local_origin}/")
                     self.assertEqual(child.get("unreachableUrl"), f"{local_origin}/")
 
+                # Attempt to frame the remote Pages setup page in an <iframe> (even with loopback
+                # permission granted to PAGES_ORIGIN); the embedded page must stay completely inert.
+                browser.set_loopback_permission(setup_page.PAGES_ORIGIN, "granted")
+                pages_hits_before = [
+                    entry
+                    for entry in harness.read_status_log(status_log)
+                    if entry.get("origin") == setup_page.PAGES_ORIGIN
+                ]
+                self.assertEqual(pages_hits_before, [])
+                cross_page.evaluate(
+                    f"""(() => {{
+                      window.__pagesFrameLoaded = false;
+                      const frame = document.createElement('iframe');
+                      frame.id = 'pages-attack-frame';
+                      frame.src = {json.dumps(setup_page.PAGES_URL)};
+                      frame.addEventListener('load', () => {{ window.__pagesFrameLoaded = true; }});
+                      document.body.appendChild(frame);
+                      return true;
+                    }})()"""
+                )
+                cross_page.wait_for("window.__pagesFrameLoaded === true", timeout=10.0)
+                pages_frame_targets = [
+                    target
+                    for target in browser.iframe_targets(cross_page.target_id)
+                    if str(target.get("url", "")).startswith(setup_page.PAGES_URL)
+                ]
+                self.assertEqual(len(pages_frame_targets), 1)
+                embedded_pages = browser.attach(str(pages_frame_targets[0]["targetId"]))
+                embedded_pages.wait_for(
+                    "document.readyState === 'complete'"
+                    " && document.getElementById('check-panel')?.dataset.state === 'embedded'"
+                )
+                self.assertTrue(
+                    embedded_pages.evaluate("document.getElementById('wizard-view').hidden")
+                )
+                self.assertTrue(
+                    embedded_pages.evaluate("document.getElementById('check-button').hidden")
+                )
+                # Allow any async init/auto-connect microtasks to settle and verify 0 loopback hits.
+                time.sleep(0.3)
+                pages_hits_after = [
+                    entry
+                    for entry in harness.read_status_log(status_log)
+                    if entry.get("origin") == setup_page.PAGES_ORIGIN
+                ]
+                self.assertEqual(pages_hits_after, [])
+
+    def test_profile_switch_on_fixed_port_closes_open_credential_dialog(self) -> None:
+        local_port = harness.free_port()
+        root_a = self.home / "profil-a"
+        root_b = self.home / "profil-b"
+        footer_a = f"Datamappe: {_expected_display_root(root_a, self.home)}"
+        footer_b = f"Datamappe: {_expected_display_root(root_b, self.home)}"
+
+        wizard_a = self._track(
+            harness.spawn_cli_wizard(
+                root_a,
+                self.env,
+                cli_args=("--no-open",),
+                setup_port=local_port,
+                fake_hoopit=True,
+            )
+        )
+        self.assertEqual(wizard_a.wait_for_port(), local_port)
+        harness.wait_for_status(local_port)
+
+        with harness.LocalPagesServer(PAGES_DIR, local_port=local_port) as pages_server:
+            with self._open_browser(pages_server) as browser:
+                pages_page = browser.page
+                self._load_pages(pages_page)
+                browser.set_loopback_permission(setup_page.PAGES_ORIGIN, "granted")
+                pages_page.click("#check-button")
+                self._wait_for_remote_wizard_ready(pages_page)
+                self.assertEqual(
+                    pages_page.evaluate("document.getElementById('data-root').textContent.trim()"),
+                    footer_a,
+                )
+
+                # Store a Hoopit token in Profile A so "Bytt token" becomes available.
+                pages_page.click_text("#services article.service button", "Koble til med token")
+                pages_page.wait_for("document.getElementById('token-dialog').open === true")
+                pages_page.fill("#token", fake_hoopit.TOKEN)
+                pages_page.click("#token-submit")
+                pages_page.wait_for("document.getElementById('token-dialog').open === false")
+                pages_page.wait_for(
+                    """(() => {
+                      for (const card of document.querySelectorAll('#services article.service')) {
+                        const h = card.querySelector('h2');
+                        if (h && h.textContent.trim() === 'Hoopit') {
+                          const s = card.querySelector('.status');
+                          return s && s.textContent.trim() === 'Token lagret';
+                        }
+                      }
+                      return false;
+                    })()"""
+                )
+
+                # Open "Bytt token" in Profile A, type a token, and tick the replace confirmation.
+                pages_page.click_text("#services article.service button", "Bytt token")
+                pages_page.wait_for("document.getElementById('token-dialog').open === true")
+                pages_page.fill("#token", "profile-a-replacement-token")
+                pages_page.click("#token-replace")
+                self.assertTrue(
+                    pages_page.evaluate("document.getElementById('token-replace').checked")
+                )
+
+                # Profile B takes over the fixed port while Profile A's dialog is still open.
+                wizard_a.kill()
+                wizard_b = self._track(
+                    harness.spawn_cli_wizard(
+                        root_b,
+                        self.env,
+                        cli_args=("--no-open",),
+                        setup_port=local_port,
+                        fake_hoopit=True,
+                    )
+                )
+                self.assertEqual(wizard_b.wait_for_port(), local_port)
+                harness.wait_for_status(local_port)
+
+                # Wait for either automatic 403 reconnect OR disconnect + manual retry if a poll
+                # landed in the brief gap between kill() and wizard_b binding.
+                outcome = pages_page.wait_for(
+                    "(() => {"
+                    "  if (document.getElementById('wizard-view').hidden === false"
+                    "      && document.getElementById('data-root').textContent.trim() === "
+                    + json.dumps(footer_b)
+                    + ") return 'switched';"
+                    "  if (document.getElementById('connect-view').hidden === false"
+                    "      && document.getElementById('check-panel').dataset.state === 'no-contact')"
+                    "    return 'disconnected';"
+                    "  return null;"
+                    "})()",
+                    timeout=15.0,
+                )
+                # In BOTH cases, Profile A's credential dialog MUST already be closed and wiped.
+                self.assertFalse(
+                    pages_page.evaluate("document.getElementById('token-dialog').open")
+                )
+                self.assertEqual(
+                    pages_page.evaluate("document.getElementById('token').value"), ""
+                )
+                self.assertFalse(
+                    pages_page.evaluate("document.getElementById('token-replace').checked")
+                )
+                if outcome == "disconnected":
+                    pages_page.click("#check-button")
+                    self._wait_for_remote_wizard_ready(pages_page)
+                else:
+                    self.assertFalse(
+                        pages_page.evaluate("document.getElementById('info').hidden")
+                    )
+                    self.assertIn(
+                        "startet på nytt",
+                        pages_page.evaluate("document.getElementById('info').textContent"),
+                    )
+
+                self.assertEqual(
+                    pages_page.evaluate("document.getElementById('data-root').textContent.trim()"),
+                    footer_b,
+                )
+                self.assertEqual(self._hoopit_status(pages_page), "Ikke koblet til")
+
 
 @unittest.skipUnless(
     os.environ.get(REAL_PORT_ENV) == "1",

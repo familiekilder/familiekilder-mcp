@@ -2,6 +2,7 @@
 
 const SETUP_PORT = 28417;
 const PAGES_URL = 'https://familiekilder.github.io/familiekilder-mcp/oppsett/';
+const POLL_TIMEOUT_MS = 5000;
 const tokenMeta = document.querySelector('meta[name="setup-token"]');
 const remoteMode = !tokenMeta;
 const onFixedPort = !remoteMode && Number(window.location.port) === SETUP_PORT;
@@ -10,6 +11,7 @@ let token = tokenMeta ? tokenMeta.content : '';
 let active = !remoteMode;
 let connectEpoch = 0;
 let pollTimer = null;
+let pollController = null;
 let remoteCallbacks = null;
 const byId = (id) => document.getElementById(id);
 let currentState = null;
@@ -26,12 +28,20 @@ let doctorRunning = false;
 let clientsConnected = false;
 let currentStep = 1;
 
+function isCurrentEpoch(epoch) {
+  return epoch === connectEpoch && active && !closed;
+}
+
 function stopPolling() {
   if (pollTimer !== null) {
     if (typeof clearInterval === 'function') {
       clearInterval(pollTimer);
     }
     pollTimer = null;
+  }
+  if (pollController) {
+    pollController.abort();
+    pollController = null;
   }
 }
 
@@ -42,6 +52,22 @@ function closeOpenDialogs() {
       dialog.close();
     }
   }
+}
+
+function clearDialogsAndSensitiveState() {
+  closeOpenDialogs();
+  for (const id of ['token', 'municipality']) {
+    const input = byId(id);
+    if (input) input.value = '';
+  }
+  for (const id of ['consent', 'replace', 'token-replace']) {
+    const checkbox = byId(id);
+    if (checkbox) checkbox.checked = false;
+  }
+  const tokenSubmit = byId('token-submit');
+  if (tokenSubmit) tokenSubmit.disabled = false;
+  selectedSource = null;
+  tokenJob = null;
 }
 
 async function api(path, value, signal) {
@@ -72,27 +98,6 @@ async function api(path, value, signal) {
     throw failure;
   }
   return result;
-}
-
-async function apiGet(path, signal) {
-  try {
-    return await api(path, undefined, signal);
-  } catch (exception) {
-    if (
-      !signal &&
-      remoteMode &&
-      exception &&
-      exception.status === 403 &&
-      remoteCallbacks &&
-      remoteCallbacks.onExpired
-    ) {
-      const renewed = await remoteCallbacks.onExpired();
-      if (renewed && active && !closed) {
-        return api(path);
-      }
-    }
-    throw exception;
-  }
 }
 
 function error(message) {
@@ -127,19 +132,19 @@ function button(text, className, action) {
 }
 
 async function perform(path, value) {
+  const epoch = connectEpoch;
   error('');
   showInfo('');
   try {
     await api(path, value);
+    if (!isCurrentEpoch(epoch)) return;
     await refresh();
   } catch (exception) {
+    if (!isCurrentEpoch(epoch)) return;
     if (remoteMode && remoteCallbacks) {
       if (exception && exception.status === 403 && remoteCallbacks.onExpired) {
-        const renewed = await remoteCallbacks.onExpired();
-        if (renewed && active && !closed) {
-          error('Oppsettet startet på nytt. Prøv steget igjen.');
-          await refresh();
-        }
+        clearDialogsAndSensitiveState();
+        await remoteCallbacks.onExpired();
         return;
       }
       if (!(exception && typeof exception.status === 'number') && remoteCallbacks.onDisconnect) {
@@ -170,23 +175,41 @@ function showStep(number, { focus = true } = {}) {
 }
 
 async function connectClients() {
-  if (clientsConnected || busy) return;
+  if (!active || closed || clientsConnected || busy) return;
+  const epoch = connectEpoch;
   clientsConnected = true;
   try {
     // Fresh state: an app may have been installed since the last poll.
-    const state = await apiGet('/api/state');
+    const state = await api('/api/state');
+    if (!isCurrentEpoch(epoch)) return;
     if (!state.clients.some((client) => client.detected && !client.configured)) return;
-  } catch {
-    clientsConnected = false;
+  } catch (exception) {
+    if (epoch === connectEpoch) {
+      clientsConnected = false;
+    }
+    if (
+      isCurrentEpoch(epoch) &&
+      remoteMode &&
+      exception &&
+      exception.status === 403 &&
+      remoteCallbacks &&
+      remoteCallbacks.onExpired
+    ) {
+      clearDialogsAndSensitiveState();
+      remoteCallbacks.onExpired();
+    }
     return;
   }
+  if (!isCurrentEpoch(epoch)) return;
   await perform('/api/connect', {});
 }
 
 function loadMunicipalities() {
   if (!municipalities) {
-    municipalities = apiGet('/api/flyt-municipalities').then(
+    const epoch = connectEpoch;
+    municipalities = api('/api/flyt-municipalities').then(
       (result) => {
+        if (!isCurrentEpoch(epoch)) return [];
         const list = byId('municipalities');
         list.replaceChildren();
         // Two entries can share a name; the organisation number tells them apart.
@@ -206,7 +229,20 @@ function loadMunicipalities() {
         return labelled;
       },
       (exception) => {
-        municipalities = null;
+        if (epoch === connectEpoch) {
+          municipalities = null;
+        }
+        if (
+          isCurrentEpoch(epoch) &&
+          remoteMode &&
+          exception &&
+          exception.status === 403 &&
+          remoteCallbacks &&
+          remoteCallbacks.onExpired
+        ) {
+          clearDialogsAndSensitiveState();
+          remoteCallbacks.onExpired();
+        }
         throw exception;
       },
     );
@@ -533,22 +569,30 @@ function renderBrowserChecks(browsers) {
 
 async function runDoctor() {
   if (!active || doctorRunning || closed) return;
+  const epoch = connectEpoch;
   doctorRunning = true;
   byId('doctor-run').disabled = true;
   try {
-    const result = await apiGet('/api/doctor');
-    if (!active || closed) return;
+    const result = await api('/api/doctor');
+    if (!isCurrentEpoch(epoch)) return;
     doctorReport = result.report;
     byId('doctor-text').textContent = result.text;
     byId('doctor-copy').disabled = false;
     if (currentState) renderBrowsers(currentState.browsers);
   } catch (exception) {
-    if (!active || closed) return;
+    if (!isCurrentEpoch(epoch)) return;
+    if (remoteMode && exception && exception.status === 403 && remoteCallbacks && remoteCallbacks.onExpired) {
+      clearDialogsAndSensitiveState();
+      remoteCallbacks.onExpired();
+      return;
+    }
     byId('doctor-text').textContent =
       'Forhåndssjekken kunne ikke kjøres her. Kjør familiekilder-mcp doctor i et terminalvindu.';
   } finally {
-    doctorRunning = false;
-    byId('doctor-run').disabled = false;
+    if (epoch === connectEpoch) {
+      doctorRunning = false;
+      byId('doctor-run').disabled = false;
+    }
   }
 }
 
@@ -583,21 +627,40 @@ function codeNode(text) {
 function disconnectWizard() {
   connectEpoch += 1;
   active = false;
+  polling = false;
+  doctorRunning = false;
   stopPolling();
-  closeOpenDialogs();
+  clearDialogsAndSensitiveState();
 }
 
 async function refresh() {
   if (!active || polling || closed) return;
+  const epoch = connectEpoch;
   polling = true;
+  const controller =
+    typeof AbortController === 'function' && typeof setTimeout === 'function'
+      ? new AbortController()
+      : null;
+  let timerId = null;
+  if (controller) {
+    pollController = controller;
+    timerId = setTimeout(() => {
+      controller.abort();
+    }, POLL_TIMEOUT_MS);
+  }
   try {
-    const state = await apiGet('/api/state');
-    if (!active || closed) return;
+    const state = await api('/api/state', undefined, controller ? controller.signal : undefined);
+    if (!isCurrentEpoch(epoch)) return;
     if (refreshErrorKind !== null) error('');
     render(state);
   } catch (exception) {
-    if (!active || closed) return;
+    if (!isCurrentEpoch(epoch)) return;
     if (exception && exception.status === 403) {
+      if (remoteMode && remoteCallbacks && remoteCallbacks.onExpired) {
+        clearDialogsAndSensitiveState();
+        await remoteCallbacks.onExpired();
+        return;
+      }
       const message = document.createElement('p');
       message.textContent =
         'Oppsettsvinduet er utløpt. Last siden på nytt for å koble til på nytt.';
@@ -630,14 +693,24 @@ async function refresh() {
       showErrorNodes('offline', [message]);
     }
   } finally {
-    polling = false;
+    if (timerId !== null && typeof clearTimeout === 'function') {
+      clearTimeout(timerId);
+    }
+    if (pollController === controller) {
+      pollController = null;
+    }
+    if (epoch === connectEpoch) {
+      polling = false;
+    }
   }
 }
 
 async function closeSetup() {
   if (busy && !window.confirm('Avbryte det pågående steget og avslutte oppsettet?')) return;
+  const epoch = connectEpoch;
   try {
     await api('/api/close', {});
+    if (!isCurrentEpoch(epoch)) return;
     closed = true;
     disconnectWizard();
     if (remoteMode && remoteCallbacks && remoteCallbacks.onClosed) {
@@ -670,13 +743,11 @@ async function closeSetup() {
       node.disabled = true;
     });
   } catch (exception) {
+    if (!isCurrentEpoch(epoch)) return;
     if (remoteMode && remoteCallbacks) {
       if (exception && exception.status === 403 && remoteCallbacks.onExpired) {
-        const renewed = await remoteCallbacks.onExpired();
-        if (renewed && active && !closed) {
-          error('Oppsettet startet på nytt. Trykk «Avslutt oppsett» på nytt.');
-          await refresh();
-        }
+        clearDialogsAndSensitiveState();
+        await remoteCallbacks.onExpired();
         return;
       }
       if (!(exception && typeof exception.status === 'number') && remoteCallbacks.onDisconnect) {
@@ -702,8 +773,11 @@ document
   );
 byId('test').addEventListener('click', () => perform('/api/start', { action: 'check' }));
 byId('login-browser').addEventListener('change', async (event) => {
+  const epoch = connectEpoch;
   await perform('/api/browser', { browser: event.target.value });
-  runDoctor();
+  if (isCurrentEpoch(epoch)) {
+    runDoctor();
+  }
 });
 byId('doctor-run').addEventListener('click', runDoctor);
 byId('doctor-copy').addEventListener('click', copyDoctor);
@@ -713,6 +787,8 @@ byId('dismiss-login').addEventListener('click', () => byId('login-dialog').close
 byId('municipality').addEventListener('input', showMunicipalityWarning);
 byId('login-form').addEventListener('submit', async (event) => {
   event.preventDefault();
+  const epoch = connectEpoch;
+  if (!selectedSource) return;
   const request = {
     action: 'login',
     source: selectedSource.id,
@@ -731,9 +807,11 @@ byId('login-form').addEventListener('submit', async (event) => {
     try {
       list = await loadMunicipalities();
     } catch (exception) {
+      if (!isCurrentEpoch(epoch)) return;
       loginError('Kommunelisten kunne ikke hentes. Kontroller nettforbindelsen og prøv igjen.');
       return;
     }
+    if (!isCurrentEpoch(epoch)) return;
     const match = list.find((item) => item.label.toLocaleLowerCase('nb') === typed);
     if (!match) {
       loginError('Fant ikke kommunen. Velg en kommune fra listen.');
@@ -748,8 +826,10 @@ byId('login-form').addEventListener('submit', async (event) => {
 byId('dismiss-token').addEventListener('click', () => byId('token-dialog').close());
 byId('token-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const token = byId('token').value.trim();
-  if (!token) {
+  const epoch = connectEpoch;
+  if (!selectedSource) return;
+  const pastedToken = byId('token').value.trim();
+  if (!pastedToken) {
     tokenMessage('Lim inn tokenet fra Hoopit.', true);
     return;
   }
@@ -759,7 +839,7 @@ byId('token-form').addEventListener('submit', async (event) => {
   }
   const request = {
     source: selectedSource.id,
-    token,
+    token: pastedToken,
     replace: byId('token-replace').checked,
   };
   // The field is cleared before sending, so the token is not left in the page.
@@ -768,18 +848,18 @@ byId('token-form').addEventListener('submit', async (event) => {
   tokenMessage('Kontrollerer tokenet hos Hoopit …', false);
   try {
     await api('/api/token', request);
-    const state = await apiGet('/api/state');
+    if (!isCurrentEpoch(epoch)) return;
+    const state = await api('/api/state');
+    if (!isCurrentEpoch(epoch)) return;
     tokenJob = state.job && state.job.id;
     render(state);
   } catch (exception) {
+    if (!isCurrentEpoch(epoch)) return;
     byId('token-submit').disabled = false;
     if (remoteMode && remoteCallbacks) {
       if (exception && exception.status === 403 && remoteCallbacks.onExpired) {
-        const renewed = await remoteCallbacks.onExpired();
-        if (renewed && active && !closed) {
-          tokenMessage('Oppsettet startet på nytt. Lim inn tokenet på nytt og prøv igjen.', true);
-          byId('token').focus();
-        }
+        clearDialogsAndSensitiveState();
+        await remoteCallbacks.onExpired();
         return;
       }
       if (!(exception && typeof exception.status === 'number') && remoteCallbacks.onDisconnect) {
@@ -804,7 +884,7 @@ if (remoteMode) {
       connectEpoch += 1;
       const epoch = connectEpoch;
       stopPolling();
-      closeOpenDialogs();
+      clearDialogsAndSensitiveState();
       apiOrigin = options.origin;
       token = options.token;
       remoteCallbacks = {
@@ -817,7 +897,6 @@ if (remoteMode) {
       polling = false;
       busy = false;
       currentState = null;
-      selectedSource = null;
       currentStep = 1;
       refreshErrorKind = null;
       renderedServices = '';
@@ -825,31 +904,20 @@ if (remoteMode) {
       doctorReport = null;
       doctorRunning = false;
       clientsConnected = false;
-      tokenJob = null;
       error('');
-      showInfo('');
+      showInfo(options.notice || '');
       byId('doctor-text').textContent = 'Kjører forhåndssjekken …';
       byId('doctor-copy').disabled = true;
       document.querySelectorAll('.sidebar button').forEach((node) => {
         node.disabled = false;
       });
       const state = await api('/api/state', undefined, options.signal);
-      if (epoch !== connectEpoch || !active || closed) return false;
+      if (!isCurrentEpoch(epoch)) return false;
       render(state);
       showStep(1, { focus: false });
       runDoctor();
       pollTimer = setInterval(refresh, 1200);
       return true;
-    },
-    setToken(nextToken) {
-      token = nextToken;
-      renderedServices = '';
-      municipalities = null;
-      doctorReport = null;
-      clientsConnected = false;
-      if (active && !closed) {
-        runDoctor();
-      }
     },
     focusCurrentStep() {
       const heading = byId(`title-${currentStep}`);
