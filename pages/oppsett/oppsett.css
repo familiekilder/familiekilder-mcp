@@ -1,0 +1,183 @@
+.page-label {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.connect-content {
+  max-width: 732px;
+  padding: 46px 0 56px;
+}
+
+.card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 24px 26px;
+  margin-bottom: 20px;
+}
+
+.card-lead {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.status-card {
+  border-radius: 8px;
+  border-left: 4px solid var(--blue);
+}
+
+.status-card[data-state='checking'] {
+  background: var(--blue-soft);
+  border-color: var(--blue-soft-border);
+  border-left-color: var(--blue);
+}
+
+.status-card[data-state='contact'],
+.status-card[data-state='connected'] {
+  border-left-color: var(--green);
+}
+
+.status-card[data-state='incompatible'] {
+  border-left-color: var(--blue);
+}
+
+.status-card[data-state='no-contact'] {
+  border-left-color: var(--danger);
+}
+
+.status-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.status-header h2 {
+  margin: 0;
+}
+
+.status-card[data-state='contact'] .status-header h2,
+.status-card[data-state='connected'] .status-header h2 {
+  color: var(--green);
+}
+
+.status-card[data-state='no-contact'] .status-header h2 {
+  color: var(--danger);
+}
+
+.status-dot {
+  width: 9px;
+  height: 9px;
+  margin-top: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--blue);
+}
+
+.status-card[data-state='checking'] .status-dot {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.status-card[data-state='contact'] .status-dot,
+.status-card[data-state='connected'] .status-dot {
+  background: var(--green);
+}
+
+.status-card[data-state='no-contact'] .status-dot {
+  background: var(--danger);
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.status-detail {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.status-hint {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--blue-soft-border);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.denied-note {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 14px;
+}
+
+.status-actions {
+  margin-top: 18px;
+}
+
+.address-note {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.connect-content .actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.action-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.connect-content pre {
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.copy-feedback {
+  font-size: 13px;
+  color: var(--green);
+}
+
+@media (max-width: 640px) {
+  .connect-content {
+    padding: 28px 0 40px;
+  }
+
+  .card {
+    padding: 20px 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-card[data-state='checking'] .status-dot {
+    animation: none;
+  }
+}

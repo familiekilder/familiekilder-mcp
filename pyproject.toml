@@ -1,0 +1,95 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "familiekilder-mcp"
+version = "1.0.0rc3"
+description = "Koble AI-assistenten din til familiens beskjeder og aktiviteter"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = [
+  "mcp",
+  "mcp-server",
+  "model-context-protocol",
+  "claude",
+  "chatgpt",
+  "codex",
+  "vigilo",
+  "skolemelding",
+  "spond",
+  "hoopit",
+  "ist home",
+  "flyt",
+  "spond api",
+  "vigilo api",
+  "skole",
+  "barnehage",
+  "norge",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Natural Language :: Norwegian",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3 :: Only",
+]
+dependencies = [
+  "mcp==2.2.0",
+  "Pillow==12.3.0",
+  "PyJWT[crypto]==2.15.1",
+  "cryptography==50.0.1",
+  "keyring==25.7.0",
+  "httpx==0.28.1",
+  "tomlkit==0.13.3",
+  "anyio==4.16.0",
+  "httpx2==2.16.2",
+  "starlette==1.7.0",
+  "uvicorn==0.34.2",
+  # Windows has no time zone database for zoneinfo.
+  "tzdata==2026.6; sys_platform == 'win32'",
+]
+
+[project.scripts]
+familiekilder-mcp = "familiekilder.source_cli:main"
+familiekilder = "familiekilder.source_cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+familiekilder = ["data/*.json", "data/setup/*.html", "data/setup/*.css", "data/setup/*.js", "data/container/*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.format]
+quote-style = "preserve"
+
+[tool.ruff.lint]
+# Pyflakes plus the spacing rules that keep compressed one-liners out.
+# PLW1514: text read or written without a named encoding. The rule is a cheap
+# first check with gaps: it misses calls such as (folder / "x").read_text() and
+# subprocess.run(..., text=True). The tests are the real check: with
+# [tool.parallel_tests] below, any such call the tests run fails them.
+preview = true
+explicit-preview-rules = true
+select = ["F", "E9", "E225", "E231", "E701", "E702", "E703", "PLW1514"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests/support"]
+
+[tool.parallel_tests]
+# scripts/parallel_tests.py fails a test file when code in these folders, or
+# the packages in them wherever they are installed, reads or writes text
+# without naming the encoding. Windows then often uses cp1252, not UTF-8.
+encoding_errors = ["src", "scripts", "tests"]
