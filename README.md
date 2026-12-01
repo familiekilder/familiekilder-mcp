@@ -7,6 +7,7 @@ en MCPserver som lar Claude eller ChatGPT lese beskjeder aktiviteter og vedlegg 
 <!-- Tjenestelisten er hentet fra sources.REGISTRY. -->
 Støtter Vigilo, Skolemelding, Spond, Hoopit, IST Home og Flyt. Noen jobber med støtte for MyKid.
 
+<!-- Verktøynavnene i eksemplet kontrolleres mot serveren av en test. -->
 ```text
 Du: Hva må vi huske resten av uka?
 

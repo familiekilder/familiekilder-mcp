@@ -27,6 +27,7 @@ ARCHITECTURE = PROJECT / "docs/arkitektur.md"
 SETUP_PAGE_HTML = PROJECT / "pages/oppsett/index.html"
 SERVICE_LINE_MARKER = "<!-- Tjenestelisten er hentet fra sources.REGISTRY. -->"
 DIAGRAM_MARKER = "<!-- Tjenestene i diagrammet kontrolleres mot sources.REGISTRY av en test. -->"
+EXAMPLE_MARKER = "<!-- Verktøynavnene i eksemplet kontrolleres mot serveren av en test. -->"
 # A service box in the Mermaid diagram, such as `fk --> spond["Spond<br/>..."]`:
 # the node ID and the label before any line break.
 DIAGRAM_SERVICE = re.compile(r'^\s*fk --> ([\w-]+)\["([^"<]+)', re.MULTILINE)
@@ -125,7 +126,8 @@ class DiscoveryTextTests(unittest.TestCase):
 
     def test_readme_example_names_only_tools_the_server_offers(self):
         readme = README.read_text(encoding="utf-8")
-        example = readme.split("```text\n", 1)[1].split("```", 1)[0]
+        after_marker = readme[readme.index(EXAMPLE_MARKER) :]
+        example = after_marker.split("```text\n", 1)[1].split("```", 1)[0]
         # Every line between the question and the answer is one tool call.
         calls = example.split("\n\n", 1)[1].split("\nClaude:", 1)[0]
         named = {line.strip() for line in calls.splitlines()}
