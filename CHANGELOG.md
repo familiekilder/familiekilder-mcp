@@ -2,6 +2,9 @@
 
 ## Ikke utgitt
 
+- README-en har fått avsnittet «Slik henger det sammen»: et diagram over flyten
+  fra assistenten via familiekilder-mcp til hver tjeneste, og tre korte steg om
+  innlogging, henting og hva som sendes til AI-leverandøren.
 - README-en er kortet kraftig ned: støttede tjenester og krav står først,
   kodeagent-prompten og terminalkommandoen står samlet under «Kom i gang», ett
   kort spørreeksempel peker videre til [prompter som virker](docs/oppskrifter.md),

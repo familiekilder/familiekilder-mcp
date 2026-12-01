@@ -26,9 +26,10 @@ aktiverte tjenester får verktøy: `build_server` i
 `REGISTRY` i [`sources.py`](../src/familiekilder/sources.py) har én `Source`
 per tjeneste. Fra registeret lages kildelistene i `core`, auth-kommandoene,
 trafikkgrensene, funksjonsoversikten, `/services.js` for nettsidene og de tre
-leseverktøyene. Tjenestelisten i README er også hentet derfra. En liste skrevet
-for hånd er lett å overse når en ny tjeneste legges til; de som fortsatt finnes,
-står under [Kjente skjevheter](adding-a-service.md#kjente-skjevheter).
+leseverktøyene. Tjenestelisten og diagrammet i README står i tekst, og en test
+kontrollerer at de stemmer med registeret. En liste skrevet for hånd er lett å
+overse når en ny tjeneste legges til; de som fortsatt finnes, står under
+[Kjente skjevheter](adding-a-service.md#kjente-skjevheter).
 
 ## Hvorfor leser serveren bare?
 

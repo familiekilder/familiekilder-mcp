@@ -30,6 +30,27 @@ Claude:
 
 Oppdiktet eksempel med ekte verktøynavn.
 
+## Slik henger det sammen
+
+<!-- Tjenestene i diagrammet kontrolleres mot sources.REGISTRY av en test. -->
+```mermaid
+flowchart LR
+    du(["Du spør"]) --> ai["Claude eller ChatGPT"]
+    ai -- "bare lesing" --> fk["familiekilder-mcp<br/>på datamaskinen din"]
+    fk --> vigilo["Vigilo<br/>barnehage og skole"]
+    fk --> skolemelding["Skolemelding<br/>Osloskolen"]
+    fk --> spond["Spond<br/>aktiviteter og lag"]
+    fk --> hoopit["Hoopit<br/>klubb og lag"]
+    fk --> ist["IST Home<br/>barnehage"]
+    fk --> flyt["Flyt<br/>barnehage"]
+```
+
+1. **Først:** du kobler til tjenestene du bruker. Veiviseren åpner et nettleservindu der du logger inn, med BankID der tjenesten krever det. For Hoopit lager du et tilgangstoken selv. Innloggingene lagres på datamaskinen din. De varer ikke evig, så av og til må du logge inn på nytt.
+2. **Når du spør:** assistenten ber familiekilder-mcp om beskjeder, aktiviteter eller vedlegg. Serveren henter dem fra tjenestene med innloggingen din, bare når assistenten ber om det. På egen hånd henter den ingenting.
+3. **Svaret:** det serveren henter, sendes til AI-leverandøren du bruker (Anthropic eller OpenAI) som en del av samtalen, og assistenten svarer deg. Serveren har bare leseverktøy: den kan ikke sende, svare eller melde på.
+
+Vil du bruke Claude eller ChatGPT i nettleseren eller på mobilen, må serveren kjøre der assistenten kan nå den over nettet, for eksempel på [din egen server hos Fly.io](docs/alltid-pa.md). Da flyttes innloggingene dit. Fly.io-oppsettet er en prøveordning og koster litt. Mer om valgene bak: [arkitektur](docs/arkitektur.md).
+
 ## Kom i gang
 
 Installer med en lokal kodeagent, eller gjør det selv i terminalen. Så åpner veiviseren i nettleseren, der du logger inn og kobler til tjenestene dine.

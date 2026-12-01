@@ -26,6 +26,10 @@ WIN_LINUX_TRIAL = PROJECT / "docs/prove-pa-windows-og-linux.md"
 ARCHITECTURE = PROJECT / "docs/arkitektur.md"
 SETUP_PAGE_HTML = PROJECT / "pages/oppsett/index.html"
 SERVICE_LINE_MARKER = "<!-- Tjenestelisten er hentet fra sources.REGISTRY. -->"
+DIAGRAM_MARKER = "<!-- Tjenestene i diagrammet kontrolleres mot sources.REGISTRY av en test. -->"
+# A service box in the Mermaid diagram, such as `fk --> spond["Spond<br/>..."]`:
+# the node ID and the label before any line break.
+DIAGRAM_SERVICE = re.compile(r'^\s*fk --> ([\w-]+)\["([^"<]+)', re.MULTILINE)
 # A tool name in backticks, such as `spond_list_chats`.
 TOOL_NAME = re.compile(r"`([a-z]+(?:_[a-z]+)+)`")
 LOCALHOST_PORT = re.compile(r"http://127\.0\.0\.1:(\d+)")
@@ -71,6 +75,17 @@ class DiscoveryTextTests(unittest.TestCase):
         for source in REGISTRY.values():
             with self.subTest(source=source.name):
                 self.assertIn(source.label, service_line)
+
+    def test_readme_diagram_has_one_box_per_service(self):
+        readme = README.read_text(encoding="utf-8")
+        after_marker = readme[readme.index(DIAGRAM_MARKER) :]
+        diagram = after_marker.split("```mermaid", 1)[1].split("```", 1)[0]
+        boxes = DIAGRAM_SERVICE.findall(diagram)
+        node_ids = [node_id for node_id, _ in boxes]
+        # Mermaid draws one box per node ID, so two services sharing an ID would merge.
+        self.assertEqual(len(node_ids), len(set(node_ids)))
+        labels = sorted(label for _, label in boxes)
+        self.assertEqual(labels, sorted(source.label for source in REGISTRY.values()))
 
     def test_readme_search_words_name_every_unofficial_service(self):
         readme = flat(README.read_text(encoding="utf-8"))
