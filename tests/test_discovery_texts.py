@@ -108,6 +108,15 @@ class DiscoveryTextTests(unittest.TestCase):
         self.assertIn("family_connections", named)
         self.assertEqual(named - read_only_tool_names(), set())
 
+    def test_readme_example_names_only_tools_the_server_offers(self):
+        readme = README.read_text(encoding="utf-8")
+        example = readme.split("```text\n", 1)[1].split("```", 1)[0]
+        # Every line between the question and the answer is one tool call.
+        calls = example.split("\n\n", 1)[1].split("\nClaude:", 1)[0]
+        named = {line.strip() for line in calls.splitlines()}
+        self.assertIn("family_connections", named)
+        self.assertEqual(named - read_only_tool_names(), set())
+
     def test_setup_docs_contain_pages_url(self):
         for path in (README, GUIDE, AGENT_SETUP):
             with self.subTest(path=path.relative_to(PROJECT).as_posix()):

@@ -7,7 +7,28 @@ en MCPserver som lar Claude eller ChatGPT lese beskjeder aktiviteter og vedlegg 
 <!-- Tjenestelisten er hentet fra sources.REGISTRY. -->
 Støtter Vigilo, Skolemelding, Spond, Hoopit, IST Home og Flyt. Noen jobber med støtte for MyKid.
 
-![Beskjeder fra Vigilo, Skolemelding og Spond blir til kalenderoppføringer og kveldsvarsler.](docs/bilder/fra-beskjeder-til-paminnelser.webp)
+```text
+Du: Hva må vi huske resten av uka?
+
+  family_connections
+  vigilo_list_items
+  skolemelding_list_items
+  skolemelding_read_attachment
+  spond_list_items
+
+Claude:
+  Fredag
+  - Regntøy i barnehagen (Vigilo)
+  - Gymtøy, 4B (Skolemelding)
+  - Frist for signert turskjema
+    (Skolemelding, vedlegg)
+
+  Lørdag
+  - Kamp G10 kl. 10, oppmøte 09.30
+    (Spond)
+```
+
+Oppdiktet eksempel med ekte verktøynavn.
 
 ## Kom i gang
 
