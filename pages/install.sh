@@ -145,23 +145,6 @@ if data.get("project", {}).get("name") != "familiekilder-mcp":
 PY
 }
 
-confirm_existing_install() {
-  if [ "${FAMILIEKILDER_REUSE_EXISTING:-}" = "1" ]; then
-    return 0
-  fi
-  printf 'Mappen %s finnes allerede.\nStarte oppsettet derfra? Svar j bare hvis du installerte den selv. [j/N] ' "$1" >&2
-  answer=""
-  # The script itself may arrive on stdin (curl | sh), so the answer is read from the terminal.
-  if ! { read -r answer </dev/tty; } 2>/dev/null; then
-    printf '\n' >&2
-    return 1
-  fi
-  case "$answer" in
-    j | J | ja | Ja | JA) return 0 ;;
-  esac
-  return 1
-}
-
 extract_and_install() {
   python_bin="$1"
   archive_path="$2"
@@ -292,14 +275,10 @@ main() {
     if [ ! -f "$target_dir/scripts/setup.py" ] || [ ! -f "$target_dir/pyproject.toml" ]; then
       fail "Mappen $TARGET_NAME finnes allerede, men ser ikke ut som en familiekilder-mcp-installasjon. Kjør kommandoen fra en annen mappe."
     fi
-    # Validate with a Python from the system, never with one from the folder itself:
-    # the folder may come from someone else, and its code runs only after a yes.
+    # Validate the folder with a Python from the system before running anything inside it.
     python_bin="$(find_python)" || fail_missing_python
     if ! validate_existing_install "$python_bin" "$target_dir"; then
       fail "Mappen $TARGET_NAME finnes allerede, men ser ikke ut som en familiekilder-mcp-installasjon. Kjør kommandoen fra en annen mappe."
-    fi
-    if ! confirm_existing_install "$target_dir"; then
-      fail "Bruker ikke den eksisterende mappen $TARGET_NAME. Svar j for å starte den, eller kjør kommandoen fra en annen mappe for en ny installasjon. Uten terminal: sett FAMILIEKILDER_REUSE_EXISTING=1."
     fi
     venv_python="$target_dir/.private/venv/bin/python"
     if [ ! -L "$target_dir/.private" ] && [ ! -L "$target_dir/.private/venv" ] && [ ! -L "$target_dir/.private/venv/bin" ] && [ -x "$venv_python" ]; then

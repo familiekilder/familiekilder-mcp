@@ -97,8 +97,10 @@ Slik er grensen mellom nettleseren, oppsettssiden og den lokale serveren satt:
   at Python 3.11+ finnes, laster ned kildekoden fra
   `github.com/familiekilder/familiekilder-mcp` til `./familiekilder-mcp`,
   avviser symbolske lenker og stier utenfor målmappen ved utpakking, og overlater
-  resten til `scripts/setup.py`. Vil du ikke kjøre et hentet skript, installer
-  manuelt fra nedlastet kildekode.
+  resten til `scripts/setup.py`. Finnes `./familiekilder-mcp` allerede som en
+  gyldig installasjon uten symbolske lenker, starter skriptet oppsettet rett
+  derfra; kjør derfor kommandoen bare i en mappe du selv kontrollerer. Vil du
+  ikke kjøre et hentet skript, installer manuelt fra nedlastet kildekode.
 - **Delt Pages-opprinnelse.** Alle GitHub Pages-sider under organisasjonen
   `familiekilder` deler opprinnelsen `https://familiekilder.github.io`, som har
   CORS-tilgang til oppsetts-API-et på `127.0.0.1:28417` mens veiviseren kjører.

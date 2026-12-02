@@ -178,7 +178,6 @@ class InstallShTests(unittest.TestCase):
         env = dict(os.environ)
         env.pop("FAMILIEKILDER_ARCHIVE_URL", None)
         env.pop("FAMILIEKILDER_PYTHON", None)
-        env.pop("FAMILIEKILDER_REUSE_EXISTING", None)
         env.pop("FAKE_SETUP_EXIT", None)
         if env_extra:
             env.update(env_extra)
@@ -279,7 +278,7 @@ class InstallShTests(unittest.TestCase):
         ]
         self.assertEqual(leftover_stage, [])
 
-    def test_reuses_existing_venv_after_opt_in_without_downloading(self) -> None:
+    def test_reuses_existing_venv_without_prompt_or_downloading(self) -> None:
         _target, called_log = self._existing_install_with_logging_venv()
 
         with _ArchiveServer({}) as server:
@@ -288,12 +287,14 @@ class InstallShTests(unittest.TestCase):
                 env_extra={
                     "FAMILIEKILDER_ARCHIVE_URL": server.url("/main.tar.gz"),
                     "FAMILIEKILDER_PYTHON": sys.executable,
-                    "FAMILIEKILDER_REUSE_EXISTING": "1",
                 },
+                via_sh_c=True,
             )
             self.assertEqual(server.requests, [])
 
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn("Starter eksisterende oppsett", result.stdout)
         # The folder's own Python only gets the import probe and the setup call;
         # the folder is validated with the system Python.
         self.assertEqual(
@@ -301,16 +302,28 @@ class InstallShTests(unittest.TestCase):
             ["-I -c import familiekilder.source_cli", "-I -m familiekilder setup --no-open"],
         )
 
-    def test_existing_folder_runs_no_code_without_opt_in(self) -> None:
-        target, called_log = self._existing_install_with_logging_venv()
+    def test_finishes_existing_install_without_venv_without_prompt_or_downloading(self) -> None:
+        target = self.work_dir / "familiekilder-mcp"
+        (target / "scripts").mkdir(parents=True)
+        (target / "pyproject.toml").write_bytes(FAKE_PYPROJECT)
+        (target / "scripts" / "setup.py").write_text(FAKE_SETUP_PY, encoding="utf-8")
 
-        result = self._run_sh(env_extra={"FAMILIEKILDER_PYTHON": sys.executable})
+        with _ArchiveServer({}) as server:
+            result = self._run_sh(
+                args=["--no-open"],
+                env_extra={
+                    "FAMILIEKILDER_ARCHIVE_URL": server.url("/main.tar.gz"),
+                    "FAMILIEKILDER_PYTHON": sys.executable,
+                },
+                via_sh_c=True,
+            )
+            self.assertEqual(server.requests, [])
 
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Bruker ikke den eksisterende mappen", result.stderr)
-        self.assertIn("FAMILIEKILDER_REUSE_EXISTING=1", result.stderr)
-        self.assertFalse(called_log.exists())
-        self.assertFalse((target / "setup-called.json").exists())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn("Fullfører oppsett", result.stdout)
+        called = json.loads((target / "setup-called.json").read_text(encoding="utf-8"))
+        self.assertEqual(called["argv"], ["--no-open"])
 
     def test_python_discovery_skips_a_python_without_venv_support(self) -> None:
         fake_bin = Path(self.temp_dir.name) / "fake-bin"
@@ -486,7 +499,6 @@ class InstallPs1Tests(unittest.TestCase):
         env = dict(os.environ)
         env.pop("FAMILIEKILDER_ARCHIVE_URL", None)
         env.pop("FAMILIEKILDER_PYTHON", None)
-        env.pop("FAMILIEKILDER_REUSE_EXISTING", None)
         env.pop("FAKE_SETUP_EXIT", None)
         if env_extra:
             env.update(env_extra)
@@ -648,25 +660,25 @@ class InstallPs1Tests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("ser ikke ut som en familiekilder-mcp-installasjon", result.stderr)
 
-    def test_existing_folder_runs_no_code_without_opt_in(self) -> None:
+    def test_reuses_existing_folder_without_prompt_or_downloading(self) -> None:
         target = self.work_dir / "familiekilder-mcp"
         (target / "scripts").mkdir(parents=True)
         (target / "pyproject.toml").write_bytes(FAKE_PYPROJECT)
         (target / "scripts" / "setup.py").write_text(FAKE_SETUP_PY, encoding="utf-8")
 
-        refused = self._run_ps1(env_extra={"FAMILIEKILDER_PYTHON": sys.executable})
-        self.assertEqual(refused.returncode, 1)
-        self.assertIn("FAMILIEKILDER_REUSE_EXISTING=1", refused.stderr)
-        self.assertFalse((target / "setup-called.json").exists())
+        with _ArchiveServer({}) as server:
+            result = self._run_ps1(
+                args=["--no-open"],
+                env_extra={
+                    "FAMILIEKILDER_ARCHIVE_URL": server.url("/main.zip"),
+                    "FAMILIEKILDER_PYTHON": sys.executable,
+                },
+            )
+            self.assertEqual(server.requests, [])
 
-        accepted = self._run_ps1(
-            env_extra={
-                "FAMILIEKILDER_PYTHON": sys.executable,
-                "FAMILIEKILDER_REUSE_EXISTING": "1",
-            }
-        )
-        self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertTrue((target / "setup-called.json").exists())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        called = json.loads((target / "setup-called.json").read_text(encoding="utf-8"))
+        self.assertEqual(called["argv"], ["--no-open"])
 
     def test_atomic_move_fails_if_destination_appears_during_download(self) -> None:
         target = self.work_dir / "familiekilder-mcp"

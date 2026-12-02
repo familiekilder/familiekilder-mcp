@@ -40,11 +40,8 @@ hvis noe går galt. Si gjerne fra under **Issues**, også når det virker.
 Kjør kommandoen i terminalen i mappen der du vil ha `familiekilder-mcp`. Skriptet
 kontrollerer at Python 3.11 eller nyere finnes, laster ned kildekoden til
 `./familiekilder-mcp`, setter opp `.private/venv` og åpner oppsettssiden i
-nettleseren. Kjører du den samme kommandoen igjen fra samme mappe senere,
-spør den om den skal starte veiviseren fra mappen som finnes. Svarer du `j`,
-starter den uten å laste ned på nytt. Svar `j` bare hvis du installerte mappen
-selv: skriptet kjører da koden i den. Uten terminal sier du ja med
-`FAMILIEKILDER_REUSE_EXISTING=1`.
+nettleseren. Kjører du den samme kommandoen igjen fra samme mappe senere, starter den
+veiviseren rett fra mappen som finnes, uten å laste ned på nytt.
 
 **macOS og Linux:**
 

@@ -162,21 +162,6 @@ function Invoke-FamiliekilderInstall {
         }
     }
 
-    function Confirm-ExistingInstall([string]$Directory) {
-        if ($env:FAMILIEKILDER_REUSE_EXISTING -eq '1') {
-            return $true
-        }
-        try {
-            if ([Console]::IsInputRedirected) {
-                return $false
-            }
-            $answer = Read-Host "Mappen $Directory finnes allerede. Starte oppsettet derfra? Svar j bare hvis du installerte den selv. [j/N]"
-        } catch {
-            return $false
-        }
-        return ([string]$answer).Trim() -match '^(j|ja)$'
-    }
-
     if (Test-Path -LiteralPath $targetDir) {
         if (Test-IsReparsePoint $targetDir) {
             Set-ExitAndFail "$targetName kan ikke v${ae}re en symbolsk lenke."
@@ -199,8 +184,7 @@ function Invoke-FamiliekilderInstall {
             return
         }
 
-        # Validate with a Python from the system, never with one from the folder itself:
-        # the folder may come from someone else, and its code runs only after a yes.
+        # Validate the folder with a Python from the system before running anything inside it.
         $pythonExe = Find-Python
         if (-not $pythonExe) {
             Write-MissingPython
@@ -208,10 +192,6 @@ function Invoke-FamiliekilderInstall {
         }
         if (-not (Test-ExistingInstall $pythonExe $targetDir)) {
             Set-ExitAndFail "Mappen $targetName finnes allerede, men ser ikke ut som en familiekilder-mcp-installasjon. Kj${oe}r kommandoen fra en annen mappe."
-            return
-        }
-        if (-not (Confirm-ExistingInstall $targetDir)) {
-            Set-ExitAndFail "Bruker ikke den eksisterende mappen $targetName. Svar j for ${aa} starte den, eller kj${oe}r kommandoen fra en annen mappe for en ny installasjon. Uten terminal: sett FAMILIEKILDER_REUSE_EXISTING=1."
             return
         }
 
