@@ -7,43 +7,33 @@ en MCPserver som lar Claude eller ChatGPT lese beskjeder aktiviteter og vedlegg 
 <!-- Tjenestelisten er hentet fra sources.REGISTRY. -->
 Støtter Vigilo, Skolemelding, Spond, Hoopit, IST Home og Flyt. Noen jobber med støtte for MyKid.
 
-<!-- Verktøynavnene i eksemplet kontrolleres mot serveren av en test. -->
+<!-- Tjenestene i eksemplet kontrolleres mot sources.REGISTRY av en test. -->
 ```text
 Du: Hva må vi huske resten av uka?
-
-  family_connections
-  vigilo_list_items
-  skolemelding_list_items
-  skolemelding_read_attachment
-  spond_list_items
 
 Claude:
   Fredag
   - Regntøy i barnehagen (Vigilo)
   - Gymtøy, 4B (Skolemelding)
-  - Frist for signert turskjema
-    (Skolemelding, vedlegg)
+  - Signer turskjemaet (Skolemelding)
 
   Lørdag
-  - Kamp G10 kl. 10, oppmøte 09.30
-    (Spond)
+  - Kamp G10 kl. 10, oppmøte 09.30 (Spond)
 ```
-
-Oppdiktet eksempel med ekte verktøynavn.
 
 ## Slik henger det sammen
 
 <!-- Tjenestene i diagrammet kontrolleres mot sources.REGISTRY av en test. -->
 ```mermaid
-flowchart LR
-    du(["Du spør"]) --> ai["Claude eller ChatGPT"]
-    ai -- "bare lesing" --> fk["familiekilder-mcp<br/>på datamaskinen din"]
-    fk --> vigilo["Vigilo<br/>barnehage og skole"]
-    fk --> skolemelding["Skolemelding<br/>Osloskolen"]
-    fk --> spond["Spond<br/>aktiviteter og lag"]
-    fk --> hoopit["Hoopit<br/>klubb og lag"]
-    fk --> ist["IST Home<br/>barnehage"]
-    fk --> flyt["Flyt<br/>barnehage"]
+flowchart TD
+    du(["Du"]) --> ai["Claude eller ChatGPT"]
+    ai --> fk["familiekilder-mcp<br/>på datamaskinen din"]
+    fk --> vigilo["Vigilo"]
+    fk --> skolemelding["Skolemelding"]
+    fk --> spond["Spond"]
+    fk --> hoopit["Hoopit"]
+    fk --> ist["IST Home"]
+    fk --> flyt["Flyt"]
 ```
 
 1. **Først:** du kobler til tjenestene du bruker. Veiviseren åpner et nettleservindu der du logger inn, med BankID der tjenesten krever det. For Hoopit lager du et tilgangstoken selv. Innloggingene lagres på datamaskinen din. De varer ikke evig, så av og til må du logge inn på nytt.
@@ -54,19 +44,7 @@ Vil du bruke Claude eller ChatGPT i nettleseren eller på mobilen, må serveren 
 
 ## Kom i gang
 
-Kjør kommandoen i terminalen i mappen der du vil ha `familiekilder-mcp`. Den krever Python 3.11+, laster ned og gjør maskinen klar i `familiekilder-mcp/`, og åpner [oppsettssiden](https://familiekilder.github.io/familiekilder-mcp/oppsett/) i nettleseren, som kobler til den lokale veiviseren på `http://127.0.0.1:28417`.
-
-macOS og Linux:
-
-```sh
-s=$(curl -fsSL https://familiekilder.github.io/familiekilder-mcp/install.sh) && sh -c "$s"
-```
-
-Windows (PowerShell):
-
-```powershell
-irm https://familiekilder.github.io/familiekilder-mcp/install.ps1 | iex
-```
+**[Installer nå](https://familiekilder.github.io/familiekilder-mcp/oppsett/)**
 
 Foretrekker du å installere manuelt eller med en kodeagent, se [oppsettsveiledningen](docs/kom-i-gang.md) og [agentoppsett](docs/agentoppsett.md).
 

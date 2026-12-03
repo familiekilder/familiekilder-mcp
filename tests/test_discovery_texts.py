@@ -27,7 +27,9 @@ ARCHITECTURE = PROJECT / "docs/arkitektur.md"
 SETUP_PAGE_HTML = PROJECT / "pages/oppsett/index.html"
 SERVICE_LINE_MARKER = "<!-- Tjenestelisten er hentet fra sources.REGISTRY. -->"
 DIAGRAM_MARKER = "<!-- Tjenestene i diagrammet kontrolleres mot sources.REGISTRY av en test. -->"
-EXAMPLE_MARKER = "<!-- Verktøynavnene i eksemplet kontrolleres mot serveren av en test. -->"
+EXAMPLE_MARKER = "<!-- Tjenestene i eksemplet kontrolleres mot sources.REGISTRY av en test. -->"
+# The service a line in the README example comes from, such as `(Spond)` at the end.
+EXAMPLE_SOURCE = re.compile(r"\(([^)]+)\)$", re.MULTILINE)
 # A service box in the Mermaid diagram, such as `fk --> spond["Spond<br/>..."]`:
 # the node ID and the label before any line break.
 DIAGRAM_SERVICE = re.compile(r'^\s*fk --> ([\w-]+)\["([^"<]+)', re.MULTILINE)
@@ -119,7 +121,7 @@ class DiscoveryTextTests(unittest.TestCase):
             with self.subTest(prompt=prompt[:40]):
                 self.assertIn(prompt, page)
 
-    def test_install_commands_match_across_readme_guide_and_setup_page(self):
+    def test_install_commands_match_across_guide_and_setup_page(self):
         page_html = SETUP_PAGE_HTML.read_text(encoding="utf-8")
         unix_match = re.search(
             r'<pre id="install-command-unix"[^>]*>(.*?)</pre>', page_html, re.DOTALL
@@ -141,26 +143,22 @@ class DiscoveryTextTests(unittest.TestCase):
             win_cmd,
             "irm https://familiekilder.github.io/familiekilder-mcp/install.ps1 | iex",
         )
-        for path in (README, GUIDE):
-            text = path.read_text(encoding="utf-8")
-            with self.subTest(path=path.relative_to(PROJECT).as_posix()):
-                self.assertIn(unix_cmd, text)
-                self.assertIn(win_cmd, text)
+        guide = GUIDE.read_text(encoding="utf-8")
+        self.assertIn(unix_cmd, guide)
+        self.assertIn(win_cmd, guide)
 
     def test_prompt_page_names_only_tools_the_server_offers(self):
         named = set(TOOL_NAME.findall(PROMPTS.read_text(encoding="utf-8")))
         self.assertIn("family_connections", named)
         self.assertEqual(named - read_only_tool_names(), set())
 
-    def test_readme_example_names_only_tools_the_server_offers(self):
+    def test_readme_example_names_only_services_in_registry(self):
         readme = README.read_text(encoding="utf-8")
         after_marker = readme[readme.index(EXAMPLE_MARKER) :]
         example = after_marker.split("```text\n", 1)[1].split("```", 1)[0]
-        # Every line between the question and the answer is one tool call.
-        calls = example.split("\n\n", 1)[1].split("\nClaude:", 1)[0]
-        named = {line.strip() for line in calls.splitlines()}
-        self.assertIn("family_connections", named)
-        self.assertEqual(named - read_only_tool_names(), set())
+        named = set(EXAMPLE_SOURCE.findall(example))
+        self.assertGreaterEqual(len(named), 2)
+        self.assertEqual(named - {source.label for source in REGISTRY.values()}, set())
 
     def test_setup_docs_contain_pages_url(self):
         for path in (README, GUIDE, AGENT_SETUP):
@@ -205,7 +203,6 @@ class DiscoveryTextTests(unittest.TestCase):
     def test_documented_setup_port_matches_setup_page_constant(self):
         expected_origin = f"http://127.0.0.1:{setup_page.SETUP_PORT}"
         for path in (
-            README,
             GUIDE,
             AGENT_SETUP,
             WIN_LINUX_TRIAL,
