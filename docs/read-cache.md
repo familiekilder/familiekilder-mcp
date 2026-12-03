@@ -25,7 +25,7 @@ kontrolleres kilden før en ny fil hentes; en endret kilde avvises som tilbakebl
 
 Svar oppgir `cache.hit`, `age_seconds`, `fetched_at` og `expires_at`.
 Hentetid er opprinnelig kildehenting. En cachelesing gir aldri en ny
-ferskhetskvittering, og en observasjon er gyldig i 15 minutter også ved gjenbruk.
+ferskhetskontroll, og en observasjon er gyldig i 15 minutter også ved gjenbruk.
 Intern bibliotekskode for skrivehandlinger leser direkte fra tjenesten før og
 etter sending, med egne rettighets- og etterkontroller. Den selvstendige
 serveren tilbyr bare lesing. Cacheinnhold gir ingen skriverettigheter.
@@ -33,20 +33,20 @@ serveren tilbyr bare lesing. Cacheinnhold gir ingen skriverettigheter.
 Vedlegg knyttes til konto, referanse, kildeinnholdets fingeravtrykk og vedleggs-ID.
 Ved ny nedlasting sammenlignes den ferskt oppløste meldingen med denne
 observasjonen før filen lastes ned. Endret kilde avvises uten vedleggscache eller
-lesekvittering; hent og vurder meldingen på nytt. For andre vedlegg enn PDF
+bekreftelse på lest vedlegg; hent og vurder meldingen på nytt. For andre vedlegg enn PDF
 lagres bare ferdige tekst- og bildesider, og originalfilen fjernes etter lesing
 eller feil. For PDF lagrer den trinnvise leseren originalen og dens SHA-256; se
 [trinnvis PDF-lesing](pdf-window-reading.md).
-Endret kildeversjon gir en annen cacheoppføring. Leste sider kvitteres bare i den
-aktuelle MCP-prosessens matchende observasjon; gamle lesekvitteringer overføres
+Endret kildeversjon gir en annen cacheoppføring. Leste sider registreres bare i den
+aktuelle MCP-prosessens matchende observasjon; tidligere sidebekreftelser overføres
 ikke. Dersom leverandøren erstatter filbytes uten synlig metadataendring, kan
 metadata ikke bevise endringen. Bruk `refresh=true` for ny nedlasting.
 
 Tekstvedlegg (TXT/HTML, GZIP, meldingsheader og ZIP-tekst) deles i sider med
 unike sidenumre og høyst 16 000 tegn per side. Samlet grense er 100 sider og
 2 MiB UTF-8-tekst, inkludert ZIP-etiketter. Overskridelse avvises uten
-lesekvittering eller vellykket vedleggscache. Alle sider må leses før vedlegget
-kvitteres. Renderingsversjonen inngår i cachenøkkelen, så oppføringer fra en
+bekreftelse på lest vedlegg eller vellykket vedleggscache. Alle sider må leses før vedlegget
+regnes som ferdig lest. Renderingsversjonen inngår i cachenøkkelen, så oppføringer fra en
 eldre versjon gjenbrukes ikke.
 
 ## Felles snapshot for en oppgave

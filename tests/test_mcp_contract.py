@@ -9,7 +9,7 @@ from pathlib import Path
 from familiekilder.core import FamiliekilderError
 from familiekilder.live_config import Config
 from familiekilder.private_state import atomic_write_private_json
-from familiekilder.source_server import Runtime, ReadOnlyRuntime, build_server
+from familiekilder.source_server import ReadOnlyRuntime, build_server
 from familiekilder.sources import REGISTRY
 
 
@@ -19,15 +19,17 @@ class ReadOnlyContractTests(unittest.TestCase):
             root = Path(directory)
             Config(root, {"spond": frozenset({"messages", "participation"})}).save()
             before = (root / ".private/mcp-config.json").read_bytes()
-            server, runtime = build_server(Config.load(root), read_only=True)
-            try:
-                self.assertIsInstance(runtime, ReadOnlyRuntime)
-                self.assertFalse(runtime.config.services["spond"])
-                tools = asyncio.run(server.list_tools())
-                self.assertTrue(all(tool.annotations.read_only_hint for tool in tools))
-                self.assertNotIn("spond_send_message", {tool.name for tool in tools})
-            finally:
-                runtime.close()
+            for kwargs in ({}, {"read_only": True}):
+                with self.subTest(kwargs=kwargs):
+                    server, runtime = build_server(Config.load(root), **kwargs)
+                    try:
+                        self.assertIsInstance(runtime, ReadOnlyRuntime)
+                        self.assertFalse(runtime.config.services["spond"])
+                        tools = asyncio.run(server.list_tools())
+                        self.assertTrue(all(tool.annotations.read_only_hint for tool in tools))
+                        self.assertNotIn("spond_send_message", {tool.name for tool in tools})
+                    finally:
+                        runtime.close()
             self.assertEqual((root / ".private/mcp-config.json").read_bytes(), before)
 
     def test_a_configuration_with_a_retired_service_still_loads(self) -> None:
@@ -88,7 +90,7 @@ class ReadOnlyContractTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as directory:
             config = Config(Path(directory), {"spond": frozenset()})
-            runtime = Runtime(
+            runtime = ReadOnlyRuntime(
                 config,
                 reader=lambda *_: ([dict(item)], True),
                 getter=lambda *_: dict(item),
@@ -103,6 +105,15 @@ class ReadOnlyContractTests(unittest.TestCase):
                 runtime.close()
         self.assertEqual(json.loads(listed.content[0].text)["items"][0]["source_id"], item["source_id"])
         self.assertEqual(json.loads(detail.content[0].text)["body"], item["body"])
+
+    def test_all_source_modules_use_consistent_untrusted_field_name(self) -> None:
+        src_dir = Path(__file__).resolve().parents[1] / "src" / "familiekilder"
+        offenders = [
+            path.name
+            for path in sorted(src_dir.glob("*.py"))
+            if "source_content_untrusted" in path.read_text(encoding="utf-8")
+        ]
+        self.assertEqual(offenders, [])
 
 
 if __name__ == "__main__":

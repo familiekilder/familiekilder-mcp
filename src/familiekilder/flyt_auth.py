@@ -27,8 +27,15 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
 from . import auth_lifecycle as lifecycle
-from .api_transport import ApiHTTPError, ApiRequestNotSent, ApiTransport, ApiTransportError
-from .auth_common import base64url, is_plain_text, random_urlsafe, utc_iso
+from .api_transport import ApiHTTPError, ApiTransport
+from .auth_common import (
+    RefreshFailurePolicy,
+    base64url,
+    is_plain_text,
+    random_urlsafe,
+    run_marker_backed_refresh,
+    utc_iso,
+)
 from .core import FamiliekilderError
 from .private_lock import private_source_lock
 from .private_state import (
@@ -1048,117 +1055,51 @@ def refresh_session(
     """Rotate the Visma Connect grant; block reuse after any unclear result."""
 
     timestamp = _number(time.time() if at is None else at, "Ugyldig tidspunkt for tokenfornyelse")
+    policy = RefreshFailurePolicy(
+        reauth_error=FlytReauthenticationRequired,
+        uncertain_error=FlytRefreshUncertain,
+        fatal_error=FlytFatalConfigurationError,
+        not_sent_message="Forespørselen ble ikke sendt; kan forsøkes ved neste runde",
+        fatal_message="Visma Connect har avvist Flyt-appregistreringen",
+        invalid_grant_message="Flyt-innloggingen er utløpt; logg inn på nytt",
+        uncertain_message="Fornyelsen av Flyt-økten må avklares; økten er satt på pause",
+    )
     with private_source_lock(root, SOURCE):
         session = local_session_for_use(root)
         config = load_client_config(root)
         transaction_id = _random(secrets.token_bytes)
-        _mark_refresh_blocked(
-            root, "refresh-in-flight", at=timestamp, transaction_id=transaction_id
-        )
         client = lifecycle.observe_transport(
             root, SOURCE, transport or default_transport(), at=timestamp, capture_response=False
         )
-        response_saved = False
-        stage = "request"
-        try:
-            value = client.post_form(
+        return run_marker_backed_refresh(
+            root=root,
+            source=SOURCE,
+            timestamp=timestamp,
+            transaction_id=transaction_id,
+            marker_path=refresh_block_path(root),
+            session_binding=_session_binding(session),
+            kept_response_fields=(
+                "access_token",
+                "refresh_token",
+                "id_token",
+                "token_type",
+                *lifecycle.TIME_FIELDS,
+            ),
+            mark_blocked=_mark_refresh_blocked,
+            request_refresh=lambda: client.post_form(
                 TOKEN_ENDPOINT,
                 {
                     "client_id": config.client_id,
                     "grant_type": "refresh_token",
                     "refresh_token": session["refresh_token"],
                 },
-            )
-            stage = "persist-response"
-            # Keep the reply before replacing the session: a crash afterwards
-            # must not lose a rotated refresh token.
-            kept = (
-                "access_token",
-                "refresh_token",
-                "id_token",
-                "token_type",
-                *lifecycle.TIME_FIELDS,
-            )
-            atomic_write_private_json(
-                refresh_block_path(root),
-                {
-                    "reason": "refresh-response-received",
-                    "transaction_id": transaction_id,
-                    "received_at": timestamp,
-                    "session_binding": _session_binding(session),
-                    "response": {key: value[key] for key in kept if key in value}
-                    if isinstance(value, Mapping)
-                    else None,
-                },
-            )
-            response_saved = True
-            lifecycle.record(root, SOURCE, "response_saved", value=value, at=timestamp)
-            stage = "validate-response"
-            stored, rotated = _commit_refresh(
+            ),
+            commit_response=lambda value: _commit_refresh(
                 root, session, value, at=timestamp, transaction_id=transaction_id
-            )
-        except Exception as exc:
-            if isinstance(exc, FlytReauthenticationRequired):
-                raise
-            if isinstance(exc, ApiRequestNotSent):
-                remove_private_file(refresh_block_path(root))
-                raise FlytRefreshUncertain(
-                    "Forespørselen ble ikke sendt; kan forsøkes ved neste runde"
-                ) from None
-            oauth_error = _oauth_error(exc)
-            if oauth_error in _FATAL_OAUTH_ERRORS:
-                _mark_refresh_blocked(root, "fatal-client-configuration", at=timestamp)
-                raise FlytFatalConfigurationError(
-                    "Visma Connect har avvist Flyt-appregistreringen"
-                ) from None
-            if oauth_error == "invalid_grant":
-                _mark_refresh_blocked(
-                    root,
-                    "invalid-grant",
-                    at=timestamp,
-                    diagnostic={
-                        "stage": "request",
-                        "kind": "http",
-                        "http_status": getattr(exc, "status_code", 400),
-                    },
-                )
-                raise FlytReauthenticationRequired(
-                    "Flyt-innloggingen er utløpt; logg inn på nytt"
-                ) from None
-            if not response_saved:
-                diagnostic: dict[str, Any] = {
-                    "stage": stage,
-                    "kind": "http"
-                    if isinstance(exc, ApiHTTPError)
-                    else "transport"
-                    if isinstance(exc, ApiTransportError)
-                    else "local",
-                }
-                if isinstance(exc, ApiHTTPError):
-                    diagnostic["http_status"] = exc.status_code
-                _mark_refresh_blocked(
-                    root,
-                    "refresh-in-flight",
-                    at=timestamp,
-                    transaction_id=transaction_id,
-                    diagnostic=diagnostic,
-                )
-            raise FlytRefreshUncertain(
-                "Fornyelsen av Flyt-økten må avklares; økten er satt på pause"
-            ) from None
-        cleanup_pending = False
-        try:
-            remove_private_file(refresh_block_path(root))
-        except PrivateStateError:
-            cleanup_pending = True
-    result: dict[str, Any] = {
-        "refreshed": True,
-        "refresh_token_rotated": rotated,
-        "refresh_marker_cleanup_pending": cleanup_pending,
-    }
-    if "access_expires_at" in stored:
-        result["expires_at"] = utc_iso(stored["access_expires_at"])
-    return result
+            ),
+            extract_oauth_error=_oauth_error,
+            policy=policy,
+        )
 
 
 def auth_status(root: Path | str | None) -> dict[str, Any]:

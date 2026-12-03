@@ -129,6 +129,95 @@ def _browser_option(args: argparse.Namespace) -> dict[str, str]:
     return {} if browser is None else {"login_browser": browser}
 
 
+def _confirm_replace(label: str, *, abort_message: str) -> None:
+    if input(f"Skriv ERSTATT for å erstatte den lokale {label}-økten: ") != "ERSTATT":
+        raise FamiliekilderError(abort_message)
+
+
+def _run_browser_bootstrap(args: argparse.Namespace, root: Path | None, auth_module: Any, label: str) -> int:
+    existing = _has_local_session(auth_module, root)
+    if existing and not args.replace_existing:
+        raise FamiliekilderError(
+            f"En lokal {label}-økt finnes allerede; bruk --replace-existing "
+            "bare når du vil erstatte den gjennom en ny isolert innlogging"
+        )
+    if existing:
+        _confirm_replace(
+            label, abort_message="Nettleserbootstrapen ble avbrutt; eksisterende økt er beholdt"
+        )
+    from .browser_bootstrap import bootstrap_source
+
+    _json(
+        bootstrap_source(
+            root,
+            args.source,
+            replace_existing=existing and args.replace_existing,
+            **_browser_option(args),
+        )
+    )
+    return 0
+
+
+def _run_oauth_login(args: argparse.Namespace, root: Path | None, auth_module: Any, label: str) -> int:
+    replace_existing = False
+    if _has_local_session(auth_module, root):
+        print(
+            f"En lokal {label}-økt finnes allerede. Den beholdes dersom den nye "
+            "innloggingen ikke blir fullstendig verifisert."
+        )
+        if input("Skriv ERSTATT for å starte ny innlogging: ") != "ERSTATT":
+            raise FamiliekilderError("Innloggingen ble avbrutt; eksisterende økt er beholdt")
+        replace_existing = True
+
+    if not auth_module.consent_status(root)["current"]:
+        print(
+            f"{label}-API-piloten er uoffisiell. Telefonbekreftelsen i BankID forblir manuell, og den "
+            f"lokale økten kan ha bredere rettigheter enn {args.program.name} bruker."
+        )
+        if input("Skriv JEG FORSTÅR for å fortsette: ") != "JEG FORSTÅR":
+            raise FamiliekilderError("Innloggingen ble avbrutt uten samtykke")
+        auth_module.record_consent(root)
+
+    if args.auth_command != "browser-login":
+        _require_hidden_tty()
+    authorization_url, transaction = auth_module.begin_login(root)
+    if args.auth_command == "browser-login":
+        from .browser_bootstrap import capture_oauth_callback
+
+        config = auth_module.load_client_config(root)
+        print(
+            f"Start {label}-innloggingen i det isolerte nettleservinduet og godkjenn på telefonen. "
+            f"{args.program.name} fanger callbacken lokalt uten å vise den."
+        )
+        if args.source == "ist-home":
+            print("Velg Norge øverst på SkolID-siden før du starter norsk BankID-innlogging.")
+        callback_url = capture_oauth_callback(
+            root,
+            authorization_url=authorization_url,
+            expected_redirect_uri=config.redirect_uri,
+            **_browser_option(args),
+        )
+    else:
+        if args.source == "ist-home":
+            print("Åpne denne lenken i Windows-nettleseren og fullfør ID-porten manuelt:")
+            print(authorization_url)
+            print("Når callback-helperen åpnes, kopierer du callbacken og limer den inn under.")
+        else:
+            print(f"Åpne denne lenken i nettleseren og fullfør {label}-innloggingen manuelt:")
+            print(authorization_url)
+            print(
+                "Når app-callbacken åpnes eller vises, kopierer du hele URL-en "
+                "og limer den inn under."
+            )
+        callback_url = _read_hidden_callback()
+    _json(
+        auth_module.login_with_callback(
+            root, transaction, callback_url, replace_existing=replace_existing
+        )
+    )
+    return 0
+
+
 def _run_generic_auth(args: argparse.Namespace, root: Path | None) -> int:
     label = REGISTRY[args.source].label
     capabilities = _auth_capabilities(args.source)
@@ -138,43 +227,17 @@ def _run_generic_auth(args: argparse.Namespace, root: Path | None) -> int:
                 "koble til med et personlig tilgangstoken: "
                 f"«{args.program.name} auth {args.source} token»"
             )
-        elif (args.auth_command == "login"
-                and "browser-bootstrap" in capabilities):
+        elif args.auth_command == "login" and "browser-bootstrap" in capabilities:
             detail = "bruk browser-bootstrap med en isolert, midlertidig nettleserprofil"
         else:
             detail = "kommandoen støttes ikke for denne kilden"
         raise FamiliekilderError(f"{label}: {detail}")
 
     auth_module = _auth_module(args.source)
-
     if args.auth_command == "token":
         return _run_hoopit_token(args, root)
-
     if args.auth_command == "browser-bootstrap":
-        existing = _has_local_session(auth_module, root)
-        if existing and not args.replace_existing:
-            raise FamiliekilderError(
-                f"En lokal {label}-økt finnes allerede; bruk --replace-existing "
-                "bare når du vil erstatte den gjennom en ny isolert innlogging"
-            )
-        if existing:
-            accepted = input(f"Skriv ERSTATT for å erstatte den lokale {label}-økten: ")
-            if accepted != "ERSTATT":
-                raise FamiliekilderError(
-                    "Nettleserbootstrapen ble avbrutt; eksisterende økt er beholdt"
-                )
-        from .browser_bootstrap import bootstrap_source
-
-        _json(
-            bootstrap_source(
-                root,
-                args.source,
-                replace_existing=existing and args.replace_existing,
-                **_browser_option(args),
-            )
-        )
-        return 0
-
+        return _run_browser_bootstrap(args, root, auth_module, label)
     if args.auth_command == "configure":
         _json(auth_module.configure_client(root, Path(args.client_file)))
         return 0
@@ -184,21 +247,17 @@ def _run_generic_auth(args: argparse.Namespace, root: Path | None) -> int:
                 raise FamiliekilderError(
                     f"En lokal {label}-økt finnes allerede; bruk --replace-existing bare med en ny separat økt"
                 )
-            accepted = input(f"Skriv ERSTATT for å erstatte den lokale {label}-økten: ")
-            if accepted != "ERSTATT":
-                raise FamiliekilderError(
-                    "Sesjonsimporten ble avbrutt; eksisterende økt er beholdt"
-                )
+            _confirm_replace(
+                label, abort_message="Sesjonsimporten ble avbrutt; eksisterende økt er beholdt"
+            )
         _json(
             auth_module.import_session(
-                root,
-                Path(args.session_file),
-                replace_existing=args.replace_existing,
+                root, Path(args.session_file), replace_existing=args.replace_existing
             )
         )
         return 0
     if args.auth_command in ("health", "maintain"):
-        from .auth_lifecycle import report, maintenance
+        from .auth_lifecycle import maintenance, report
 
         _json(
             report(root, args.source)
@@ -218,89 +277,17 @@ def _run_generic_auth(args: argparse.Namespace, root: Path | None) -> int:
             _json(auth_module.refresh_session(root))
         return 0
     if args.auth_command == "logout":
-        if not REGISTRY[args.source].logout_revokes:
-            prompt = (
-                f"Skriv LOGG UT for å slette den lokale {label}-økten "
-                "(leverandørøkten tilbakekalles ikke): "
-            )
-        else:
-            prompt = f"Skriv LOGG UT for å tilbakekalle og slette {label}-økten: "
-        accepted = input(prompt)
-        if accepted != "LOGG UT":
+        prompt = (
+            f"Skriv LOGG UT for å tilbakekalle og slette {label}-økten: "
+            if REGISTRY[args.source].logout_revokes
+            else f"Skriv LOGG UT for å slette den lokale {label}-økten "
+            "(leverandørøkten tilbakekalles ikke): "
+        )
+        if input(prompt) != "LOGG UT":
             raise FamiliekilderError("Utloggingen ble avbrutt")
         _json(auth_module.logout(root))
         return 0
-
-    replace_existing = False
-    if _has_local_session(auth_module, root):
-        print(
-            f"En lokal {label}-økt finnes allerede. Den beholdes dersom den nye "
-            "innloggingen ikke blir fullstendig verifisert."
-        )
-        accepted = input("Skriv ERSTATT for å starte ny innlogging: ")
-        if accepted != "ERSTATT":
-            raise FamiliekilderError(
-                "Innloggingen ble avbrutt; eksisterende økt er beholdt"
-            )
-        replace_existing = True
-
-    if not auth_module.consent_status(root)["current"]:
-        print(
-            f"{label}-API-piloten er uoffisiell. Telefonbekreftelsen i BankID forblir manuell, og den "
-            f"lokale økten kan ha bredere rettigheter enn {args.program.name} bruker."
-        )
-        accepted = input("Skriv JEG FORSTÅR for å fortsette: ")
-        if accepted != "JEG FORSTÅR":
-            raise FamiliekilderError("Innloggingen ble avbrutt uten samtykke")
-        auth_module.record_consent(root)
-
-    if args.auth_command != "browser-login":
-        _require_hidden_tty()
-    authorization_url, transaction = auth_module.begin_login(root)
-    if args.auth_command == "browser-login":
-        from .browser_bootstrap import capture_oauth_callback
-
-        config = auth_module.load_client_config(root)
-        print(
-            f"Start {label}-innloggingen i det isolerte nettleservinduet og godkjenn på telefonen. "
-            f"{args.program.name} fanger callbacken lokalt uten å vise den."
-        )
-        if args.source == "ist-home":
-            print(
-                "Velg Norge øverst på SkolID-siden før du starter norsk BankID-innlogging."
-            )
-        callback_url = capture_oauth_callback(
-            root,
-            authorization_url=authorization_url,
-            expected_redirect_uri=config.redirect_uri,
-            **_browser_option(args),
-        )
-    else:
-        if args.source == "ist-home":
-            print(
-                "Åpne denne lenken i Windows-nettleseren og fullfør ID-porten manuelt:"
-            )
-            print(authorization_url)
-            print(
-                "Når callback-helperen åpnes, kopierer du callbacken og limer den inn under."
-            )
-        else:
-            print(f"Åpne denne lenken i nettleseren og fullfør {label}-innloggingen manuelt:")
-            print(authorization_url)
-            print(
-                "Når app-callbacken åpnes eller vises, kopierer du hele URL-en "
-                "og limer den inn under."
-            )
-        callback_url = _read_hidden_callback()
-    _json(
-        auth_module.login_with_callback(
-            root,
-            transaction,
-            callback_url,
-            replace_existing=replace_existing,
-        )
-    )
-    return 0
+    return _run_oauth_login(args, root, auth_module, label)
 
 
 def run_ist_auth(args, root):

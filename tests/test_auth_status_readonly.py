@@ -86,7 +86,18 @@ class AuthStatusReadonlyTests(unittest.TestCase):
             self.assertFalse(status["authenticated"])
             self.assertFalse(status["session_present"])
             self.assertEqual(
-                status["required_scopes"], ["posts:read", "events:read", "events:respond"]
+                status["required_scopes"], ["posts:read", "events:read"]
+            )
+            self.assertEqual(
+                status["token_checkboxes"],
+                [
+                    "Se aktivitetene og invitasjonene dine, og barnas",
+                    "Se innlegg og kommentarer i gruppene dine",
+                ],
+            )
+            with_writes = hoopit_auth.auth_status(root, include_write_scopes=True)
+            self.assertEqual(
+                with_writes["required_scopes"], ["posts:read", "events:read", "events:respond"]
             )
 
 

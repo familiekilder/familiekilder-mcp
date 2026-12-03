@@ -258,6 +258,120 @@ def _wait_until_up(url: str, *, attempts: int = 30, delay: float = 2.0, get=None
     return False
 
 
+def _prepare_fly_app_and_secrets(
+    fly: Flyctl,
+    root: Path,
+    app: str,
+    region: str,
+    org: str,
+    *,
+    new_code: bool,
+    interactive: bool,
+    out: TextIO,
+) -> str | None:
+    if app not in _names(fly.json("apps", "list")):
+        out.write(f"Lager appen {app} i {org} ...\n")
+        fly("apps", "create", app, "--org", org)
+    machines = fly.json("machines", "list", "--app", app)
+    if not isinstance(machines, list) or len(machines) > 1:
+        raise DeployError("Appen må ha høyst én maskin før utrulling; ingen hemmeligheter er endret")
+    if VOLUME_NAME not in _names(fly.json("volumes", "list", "--app", app)):
+        out.write(f"Lager én disk på {VOLUME_GB} GB i {region} ...\n")
+        fly(
+            "volumes", "create", VOLUME_NAME, "--app", app, "--region", region,
+            "--size", str(VOLUME_GB), "--yes",
+        )
+    secret_names = _names(fly.json("secrets", "list", "--app", app))
+    owner_code = None
+    staged = []
+    if new_code or OWNER_CODE_HASH_ENV not in secret_names:
+        owner_code = new_owner_code()
+        staged.append(f"{OWNER_CODE_HASH_ENV}={hash_owner_code(owner_code)}")
+        # Deliver before changing any remote hash. Failed deploys are retryable
+        # with the already delivered code. Unique paths also allow rotations.
+        show_owner_code(
+            owner_code,
+            out=out,
+            interactive=interactive,
+            fallback=root / ".private" / "remote" / f"{app}-eierkode-{secrets.token_hex(8)}.txt",
+        )
+        out.flush()
+    # Never replace an existing installation ID: the moved logins are bound to it.
+    if INSTALLATION_ID_ENV not in secret_names:
+        staged.append(f"{INSTALLATION_ID_ENV}={new_installation_id()}")
+    if staged:
+        fly("secrets", "import", "--app", app, "--stage", stdin="\n".join(staged) + "\n")
+    return owner_code
+
+
+def _build_and_scale_fly_app(fly: Flyctl, app: str, region: str, *, word: bool, out: TextIO) -> None:
+    with tempfile.TemporaryDirectory(prefix="familiekilder-fly-") as directory:
+        context = Path(directory) / "context"
+        context.mkdir()
+        build_args = build_context(context)
+        if word:
+            build_args[WORD_BUILD_ARG] = "1"
+        config = Path(directory) / "fly.toml"
+        # flyctl joins [build] dockerfile onto the directory of fly.toml, even
+        # when the value is absolute, and ignores --dockerfile when fly.toml
+        # names one. So the Dockerfile is named here only, relative to fly.toml.
+        dockerfile = (context / "Dockerfile").relative_to(config.parent).as_posix()
+        config.write_text(
+            fly_toml(app, region, dockerfile, build_args, swap_mb=WORD_SWAP_MB if word else 0),
+            encoding="utf-8",
+        )
+        out.write("Bygger og ruller ut (dette tar noen minutter) ...\n")
+        out.flush()
+        fly(
+            "deploy", str(context), "--app", app, "--config", str(config),
+            "--ha=false", "--remote-only", "--strategy", "immediate",
+            stream=True, timeout=1800,
+        )
+    # Exactly one machine: two would renew the same tokens.
+    machines = fly.json("machines", "list", "--app", app)
+    if not isinstance(machines, list) or len(machines) != 1:
+        fly("scale", "count", "1", "--app", app, "--yes")
+        machines = fly.json("machines", "list", "--app", app)
+        if not isinstance(machines, list) or len(machines) != 1:
+            raise DeployError(
+                "Appen har ikke nøyaktig én maskin. Kjør «flyctl scale count 1 --app "
+                f"{app}» og sjekk med «flyctl machines list --app {app}»."
+            )
+
+
+def _maybe_move_sessions(
+    root: Path,
+    url: str,
+    owner_code: str | None,
+    *,
+    move: bool | None,
+    interactive: bool,
+    ask: Callable[[str], str],
+    mover: Callable[..., dict[str, Any]] | None,
+    wait_until_up: Callable[[str], bool],
+    out: TextIO,
+) -> dict[str, Any] | None:
+    if move is None and interactive:
+        answer = ask("Flytte innloggingene fra denne maskinen til verten nå? [j/N] ")
+        move = answer.strip().lower() in {"j", "ja", "y", "yes"}
+    if not move:
+        out.write(f"Flytt innloggingene senere med «familiekilder-mcp remote move {url}».\n")
+        return None
+    if owner_code is None:
+        from getpass import getpass
+
+        owner_code = getpass("Eierkode: ") if interactive else sys.stdin.readline().strip()
+    if not wait_until_up(url):
+        raise DeployError(
+            f"Verten svarer ikke ennå. Prøv flyttingen senere med «familiekilder-mcp remote move {url}»."
+        )
+    from .session_move import move_to
+
+    moved = (mover or move_to)(root, url, owner_code)
+    out.write("Flyttet: " + ", ".join(moved["moved"]) + "\n")
+    return moved
+
+
 def deploy(
     *,
     root: Path,
@@ -289,76 +403,10 @@ def deploy(
         raise DeployError("Appnavnet må være 3–63 små bokstaver, tall eller bindestrek")
     url = f"https://{app}.fly.dev"
 
-    existing = app in _names(fly.json("apps", "list"))
-    if not existing:
-        out.write(f"Lager appen {app} i {org} ...\n")
-        fly("apps", "create", app, "--org", org)
-    machines = fly.json("machines", "list", "--app", app)
-    if not isinstance(machines, list) or len(machines) > 1:
-        raise DeployError("Appen må ha høyst én maskin før utrulling; ingen hemmeligheter er endret")
-    if VOLUME_NAME not in _names(fly.json("volumes", "list", "--app", app)):
-        out.write(f"Lager én disk på {VOLUME_GB} GB i {region} ...\n")
-        fly(
-            "volumes", "create", VOLUME_NAME, "--app", app, "--region", region,
-            "--size", str(VOLUME_GB), "--yes",
-        )
-
-    secret_names = _names(fly.json("secrets", "list", "--app", app))
-    owner_code = None
-    staged = []
-    if new_code or OWNER_CODE_HASH_ENV not in secret_names:
-        owner_code = new_owner_code()
-        staged.append(f"{OWNER_CODE_HASH_ENV}={hash_owner_code(owner_code)}")
-        # Deliver before changing any remote hash. Failed deploys are retryable
-        # with the already delivered code. Unique paths also allow rotations.
-        show_owner_code(
-            owner_code,
-            out=out,
-            interactive=interactive,
-            fallback=root / ".private" / "remote" / f"{app}-eierkode-{secrets.token_hex(8)}.txt",
-        )
-        out.flush()
-    # Never replace an existing installation ID: the moved logins are bound to it.
-    if INSTALLATION_ID_ENV not in secret_names:
-        staged.append(f"{INSTALLATION_ID_ENV}={new_installation_id()}")
-    if staged:
-        fly("secrets", "import", "--app", app, "--stage", stdin="\n".join(staged) + "\n")
-
-    with tempfile.TemporaryDirectory(prefix="familiekilder-fly-") as directory:
-        context = Path(directory) / "context"
-        context.mkdir()
-        build_args = build_context(context)
-        if word:
-            build_args[WORD_BUILD_ARG] = "1"
-        config = Path(directory) / "fly.toml"
-        # flyctl joins [build] dockerfile onto the directory of fly.toml, even
-        # when the value is absolute, and ignores --dockerfile when fly.toml
-        # names one. So the Dockerfile is named here only, relative to fly.toml.
-        dockerfile = (context / "Dockerfile").relative_to(config.parent).as_posix()
-        config.write_text(
-            fly_toml(
-                app, region, dockerfile, build_args, swap_mb=WORD_SWAP_MB if word else 0
-            ),
-            encoding="utf-8",
-        )
-        out.write("Bygger og ruller ut (dette tar noen minutter) ...\n")
-        out.flush()
-        fly(
-            "deploy", str(context), "--app", app, "--config", str(config),
-            "--ha=false", "--remote-only", "--strategy", "immediate",
-            stream=True, timeout=1800,
-        )
-
-    # Exactly one machine: two would renew the same tokens.
-    machines = fly.json("machines", "list", "--app", app)
-    if not isinstance(machines, list) or len(machines) != 1:
-        fly("scale", "count", "1", "--app", app, "--yes")
-        machines = fly.json("machines", "list", "--app", app)
-        if not isinstance(machines, list) or len(machines) != 1:
-            raise DeployError(
-                "Appen har ikke nøyaktig én maskin. Kjør «flyctl scale count 1 --app "
-                f"{app}» og sjekk med «flyctl machines list --app {app}»."
-            )
+    owner_code = _prepare_fly_app_and_secrets(
+        fly, root, app, region, org, new_code=new_code, interactive=interactive, out=out
+    )
+    _build_and_scale_fly_app(fly, app, region, word=word, out=out)
 
     out.write(f"\nVerten er klar: {url}{MCP_PATH}\n")
     if word:
@@ -371,25 +419,17 @@ def deploy(
     if owner_code is None:
         out.write("Eierkoden er uendret. Bruk --new-owner-code for å lage en ny.\n")
 
-    if move is None and interactive:
-        answer = ask("Flytte innloggingene fra denne maskinen til verten nå? [j/N] ")
-        move = answer.strip().lower() in {"j", "ja", "y", "yes"}
-    moved = None
-    if move:
-        if owner_code is None:
-            from getpass import getpass
-
-            owner_code = getpass("Eierkode: ") if interactive else sys.stdin.readline().strip()
-        if not wait_until_up(url):
-            raise DeployError(
-                f"Verten svarer ikke ennå. Prøv flyttingen senere med «familiekilder-mcp remote move {url}»."
-            )
-        from .session_move import move_to
-
-        moved = (mover or move_to)(root, url, owner_code)
-        out.write("Flyttet: " + ", ".join(moved["moved"]) + "\n")
-    else:
-        out.write(f"Flytt innloggingene senere med «familiekilder-mcp remote move {url}».\n")
+    moved = _maybe_move_sessions(
+        root,
+        url,
+        owner_code,
+        move=move,
+        interactive=interactive,
+        ask=ask,
+        mover=mover,
+        wait_until_up=wait_until_up,
+        out=out,
+    )
     return {
         "app": app,
         "url": url + MCP_PATH,

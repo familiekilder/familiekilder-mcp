@@ -82,6 +82,6 @@ def list_sent(runtime, child_id, page=1):
             "Sidevis søk i sendte meldinger; hent detaljer, tråder og vedlegg separat.",
             "Sendtlisten alene bekrefter ikke utfallet av en bestemt skrivehandling.",
         ],
-        "source_content_untrusted": True,
+        "source_content_is_untrusted": True,
         "actions_verified": False,
     }

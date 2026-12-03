@@ -23,7 +23,7 @@ from familiekilder.live_config import SOURCES, Config
 from familiekilder.private_state import atomic_write_private_json, credential_path
 from familiekilder.read_cache import account_scope
 from familiekilder.source_adapter import adapter_sources, auth_module_name, get_adapter
-from familiekilder.source_server import Runtime, build_server
+from familiekilder.source_server import ReadOnlyRuntime, build_server
 from familiekilder.sources import REGISTRY, Source, SourceNames, register, session_file
 from familiekilder_testing import added_source
 from familiekilder_testing.added_source import ITEM, NAME, SOURCE
@@ -127,7 +127,7 @@ class RegisterTests(unittest.TestCase):
         config = Config(self.root, {NAME: frozenset()})
         asked = []
 
-        class Checked(Runtime):
+        class Checked(ReadOnlyRuntime):
             def require_source_allowed(self, source):
                 asked.append(source)
 

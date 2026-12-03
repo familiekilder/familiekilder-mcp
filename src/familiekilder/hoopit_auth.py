@@ -1,21 +1,27 @@
 """Personal access token for Hoopit's external API.
 
-The user creates a personal access token at ``TOKEN_PAGE_URL`` with the scopes
-``posts:read``, ``events:read`` and ``events:respond``. Hoopit's page shows no
-scope ids, only the checkbox labels in ``SCOPE_LABELS``, so everything the user
-reads names the labels. Hoopit shows the token once. This module checks its format, lets ``hoopit.verify_token`` read one page
-of posts and one page of occurrences with it, and stores it below the literal
-``.private`` tree. The token is sent only as ``Authorization: Bearer`` to the
-exact Hoopit API host. It is never printed, logged or returned.
+The user creates a personal access token at ``TOKEN_PAGE_URL``. Standalone
+read-only setup asks only for the two read scopes (``posts:read`` and
+``events:read``); ``events:respond`` is only used by internal write library code
+and is included only when ``auth_status(..., include_write_scopes=True)`` is
+requested. Hoopit's page shows no scope ids, only the checkbox labels in
+``SCOPE_LABELS``, so everything the user reads names the labels. Hoopit shows
+the token once. This module checks its format, lets ``hoopit.verify_token``
+read one page of posts and one page of occurrences with it, and stores it
+below the literal ``.private`` tree. The token is sent only as
+``Authorization: Bearer`` to the exact Hoopit API host. It is never printed,
+logged or returned.
 
 There is no refresh: a token works until it expires or the user withdraws it.
 A 401 from Hoopit marks the token as rejected; a 403 on a member list marks the
 scope that list needs as missing. Both stay until the user connects a new token.
 
 The adapter does not ask Hoopit whose token it is (the API's ``me/`` is not
-used), so the session keeps a random ``account_scope`` from the first
-connection. Replacing the token keeps it; logging out ends it.
-``read_cache.account_scope`` uses it.
+used), so the session stores a random ``account_scope`` for
+``read_cache.account_scope``. Reconnecting with the exact same valid token keeps
+that binding; replacing with a different token or replacing an unreadable
+session generates a new ``account_scope`` so cached responses from a previous
+account are discarded. Logging out also ends the binding.
 """
 
 from __future__ import annotations
@@ -59,6 +65,7 @@ SCOPE_LABELS = {
     "posts:read": "Se innlegg og kommentarer i gruppene dine",
 }
 TOKEN_CHECKBOXES = tuple(SCOPE_LABELS.values())
+READ_CHECKBOXES = (SCOPE_LABELS["events:read"], SCOPE_LABELS["posts:read"])
 
 SESSION_FILE = "hoopit-session.json"
 TOKEN_STATE_FILE = "hoopit-token-state.json"
@@ -79,7 +86,7 @@ _SESSION_FIELDS = frozenset(
     {"version", "kind", "token", "account_scope", "connected_at", "verified_at", "scopes_verified"}
 )
 
-def checkbox_list(labels=TOKEN_CHECKBOXES) -> str:
+def checkbox_list(labels=READ_CHECKBOXES) -> str:
     """The labels quoted and joined as Norwegian prose: «a», «b» og «c»."""
 
     quoted = [f"«{label}»" for label in labels]
@@ -91,7 +98,7 @@ TOKEN_STEPS = (
     f"Åpne {TOKEN_PAGE_URL} og logg inn i Hoopit.",
     "Skriv «familiekilder» i «Navn».",
     f"Under «Dine» krysser du av for {checkbox_list()}. "
-    "Boksene under «Som administrator» trengs ikke.",
+    "Hopp over «Svare på invitasjoner …» og «Som administrator».",
     "Velg hvor lenge tokenet skal virke i «Utløper om». Når det har utløpt, lager du et nytt.",
     "Trykk «Opprett et token», og kopier tokenet. Det vises bare én gang.",
 )
@@ -276,11 +283,17 @@ def _read_token_state(root: Path | str | None) -> dict[str, Any] | None:
     return dict(value)
 
 
-def _account_scope(stored: Mapping[str, Any] | None) -> str:
-    """The stored binding, also from an unreadable session; else a new one."""
+def _account_scope(stored: Mapping[str, Any] | None, token: str) -> str:
+    """Reuse the stored binding only for the exact same valid token; else mint a new one."""
 
     scope = stored.get("account_scope") if isinstance(stored, Mapping) else None
-    if isinstance(scope, str) and _SHA256.fullmatch(scope):
+    if (
+        isinstance(stored, Mapping)
+        and _valid_session(stored)
+        and stored.get("token") == token
+        and isinstance(scope, str)
+        and _SHA256.fullmatch(scope)
+    ):
         return scope
     return hashlib.sha256(
         b"familiekilder-hoopit-token-account\0" + secrets.token_bytes(32)
@@ -324,7 +337,7 @@ def connect_token(
             "version": SESSION_VERSION,
             "kind": SESSION_KIND,
             "token": value,
-            "account_scope": _account_scope(stored),
+            "account_scope": _account_scope(stored if state == "token" else None, value),
             "connected_at": stamp,
             "verified_at": stamp,
             "scopes_verified": list(verified["scopes_verified"]),
@@ -338,7 +351,6 @@ def connect_token(
         "authenticated": True,
         "connected_at": stamp,
         "scopes_verified": list(verified["scopes_verified"]),
-        "scope_not_checked": RESPOND_SCOPE,
         "posts_on_first_page": verified["posts"],
         "occurrences_on_first_page": verified["occurrences"],
     }
@@ -420,7 +432,12 @@ def _read_cooldown(root: Path | str | None, at: float) -> str | None:
     return utc_iso(float(raw)) if float(raw) > at else None
 
 
-def auth_status(root: Path | str | None, *, at: float | None = None) -> dict[str, Any]:
+def auth_status(
+    root: Path | str | None,
+    *,
+    at: float | None = None,
+    include_write_scopes: bool = False,
+) -> dict[str, Any]:
     """Return a fixed-shape, secret-free and strictly offline status snapshot."""
 
     instant = _now(at)
@@ -431,8 +448,8 @@ def auth_status(root: Path | str | None, *, at: float | None = None) -> dict[str
         "session_present": False,
         "login": "personal_access_token",
         "token_page": TOKEN_PAGE_URL,
-        "required_scopes": list(REQUIRED_SCOPES),
-        "token_checkboxes": list(TOKEN_CHECKBOXES),
+        "required_scopes": list(REQUIRED_SCOPES if include_write_scopes else READ_SCOPES),
+        "token_checkboxes": list(TOKEN_CHECKBOXES if include_write_scopes else READ_CHECKBOXES),
         "connected_at": None,
         "verified_at": None,
         "scopes_verified": [],
@@ -515,6 +532,7 @@ __all__ = [
     "HoopitScopeMissing",
     "HoopitTokenFormatError",
     "HoopitTokenRejected",
+    "READ_CHECKBOXES",
     "READ_SCOPES",
     "REQUIRED_SCOPES",
     "RESPOND_SCOPE",

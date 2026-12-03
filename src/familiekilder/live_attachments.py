@@ -6,6 +6,7 @@ import re
 import time
 import shutil
 import subprocess
+import sys
 
 MAX_PAGES = 100
 TIMEOUT = 60
@@ -25,12 +26,13 @@ def _run(args, *, temp=None):
     if temp is not None:
         env["TMPDIR"] = str(temp)
     try:
+        posix_only = {"umask": 0o077} if sys.platform != "win32" else {}
         result = subprocess.run(
             args,
             capture_output=True,
             timeout=TIMEOUT,
             env=env,
-            umask=0o077,
+            **posix_only,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise FamiliekilderError(
@@ -118,140 +120,194 @@ def archive_text_pages(source):
         raise FamiliekilderError('ZIP-vedlegget krever komplette tekst/XML-filer innenfor leserens grenser') from None
 
 
+def _render_gzip(source):
+    import gzip
+
+    try:
+        with gzip.open(source, "rb") as compressed:
+            data = compressed.read(MAX_ARCHIVE_TEXT + 1)
+        if len(data) > MAX_ARCHIVE_TEXT or b"\x00" in data:
+            raise ValueError()
+        text = data.decode("utf-8-sig")
+    except (OSError, EOFError, ValueError):
+        raise FamiliekilderError(
+            "GZIP-vedlegget må inneholde komplett tekst innenfor leserens grenser"
+        ) from None
+    pages = []
+    _append_text_pages(pages, text)
+    return pages
+
+
+def _detect_image_mime(source, mime):
+    if mime not in {"application/png", "application/octet-stream"}:
+        return mime
+    # Some mail senders label inline pictures as applications and omit the
+    # extension. Only recognized image signatures select an image decoder.
+    with source.open("rb") as file:
+        signature = file.read(12)
+    if signature.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if signature.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if signature.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if signature.startswith(b"RIFF") and signature[8:12] == b"WEBP":
+        return "image/webp"
+    return mime
+
+
+def _convert_office_to_pdf(source, work):
+    profile = work / "profile"
+    ensure_private_directory(profile / "user")
+    atomic_write_private_bytes(
+        profile / "user/registrymodifications.xcu",
+        (
+            b'<?xml version="1.0"?>\n'
+            b'<oor:items xmlns:oor="http://openoffice.org/2001/registry">\n'
+            b'  <item oor:path="/org.openoffice.Office.Common/Security/Scripting">\n'
+            b'    <prop oor:name="MacroSecurityLevel" oor:op="fuse">\n'
+            b"      <value>3</value>\n"
+            b"    </prop>\n"
+            b"  </item>\n"
+            b'  <item oor:path="/org.openoffice.Office.Writer/Content/Update">\n'
+            b'    <prop oor:name="Link" oor:op="fuse">\n'
+            b"      <value>2</value>\n"
+            b"    </prop>\n"
+            b"  </item>\n"
+            b"</oor:items>\n"
+        ),
+    )
+    # LibreOffice writes temporary copies of the document to TMPDIR. Keep
+    # them in the private, disposable work directory. Its single-instance
+    # pipe ignores TMPDIR and still needs a writable /tmp or /var/tmp; a
+    # read-only home directory only costs warnings.
+    temp = work / "tmp"
+    ensure_private_directory(temp)
+    _run(
+        [
+            _executable("soffice"),
+            f"-env:UserInstallation={profile.as_uri()}",
+            "--headless",
+            "--norestore",
+            "--convert-to",
+            "pdf:writer_pdf_Export",
+            "--outdir",
+            str(work),
+            str(source),
+        ],
+        temp=temp,
+    )
+    document = work / (source.stem + ".pdf")
+    if not document.is_file():
+        raise FamiliekilderError("Dokumentkonvertering feilet")
+    return document
+
+
+def _render_pdf_pages(document, work, started):
+    match = re.search(
+        r"^Pages:\s+(\d+)", _run([_executable("pdfinfo"), str(document)]), re.M
+    )
+    if not match or not 1 <= int(match[1]) <= MAX_PAGES:
+        raise FamiliekilderError("Ugyldig eller for stort sidetall")
+    pages = []
+    for n in range(1, int(match[1]) + 1):
+        if time.monotonic() - started > 300:
+            raise FamiliekilderError("Vedlegget overskred behandlingstiden")
+        prefix = work / f"page-{n}"
+        _run(
+            [
+                _executable("pdftoppm"),
+                "-f",
+                str(n),
+                "-l",
+                str(n),
+                "-scale-to",
+                "1800",
+                "-singlefile",
+                "-png",
+                str(document),
+                str(prefix),
+            ]
+        )
+        text = _run(
+            [
+                _executable("pdftotext"),
+                "-f",
+                str(n),
+                "-l",
+                str(n),
+                "-layout",
+                str(document),
+                "-",
+            ]
+        )
+        pages.append({"page": n, "text": text, "image_path": str(prefix.with_suffix(".png"))})
+    return pages
+
+
+def _render_image_pages(source, work):
+    from PIL import Image
+
+    pages = []
+    with Image.open(source) as img:
+        frames = getattr(img, "n_frames", 1)
+        if img.format == "MPO":
+            # Phone cameras store an HDR gain map, depth map or preview as
+            # extra MPF pictures in an ordinary photo. Only the primary
+            # picture is the page; the rest are not separate pages.
+            frames = 1
+        if not 1 <= frames <= MAX_PAGES:
+            raise FamiliekilderError("Bildet har for mange animasjonsbilder")
+        for frame in range(frames):
+            img.seek(frame)
+            picture = img.convert("RGB")
+            picture.thumbnail((1800, 1800))
+            target = work / f"image-{frame + 1}.png"
+            picture.save(target)
+            pages.append({"page": frame + 1, "text": "", "image_path": str(target)})
+    return pages
+
+
 def render(source, mime, work):
     source = Path(source)
     ensure_private_directory(work)
     suffix = source.suffix.lower()
-    if suffix == '.gz' or mime in {'application/gzip', 'application/x-gzip'}:
-        import gzip
-        try:
-            with gzip.open(source, 'rb') as compressed:
-                data = compressed.read(MAX_ARCHIVE_TEXT + 1)
-            if len(data) > MAX_ARCHIVE_TEXT or b'\x00' in data:
-                raise ValueError()
-            text = data.decode('utf-8-sig')
-        except (OSError, EOFError, ValueError):
-            raise FamiliekilderError('GZIP-vedlegget må inneholde komplett tekst innenfor leserens grenser') from None
-        pages = []
-        _append_text_pages(pages, text)
-        return pages
-    if mime in {'application/png', 'application/octet-stream'}:
-        # Some mail senders label inline pictures as applications and omit the
-        # extension. Only recognized image signatures select an image decoder.
-        with source.open('rb') as file:
-            signature = file.read(12)
-        if signature.startswith(b'\x89PNG\r\n\x1a\n'):
-            mime = 'image/png'
-        elif signature.startswith(b'\xff\xd8\xff'):
-            mime = 'image/jpeg'
-        elif signature.startswith((b'GIF87a', b'GIF89a')):
-            mime = 'image/gif'
-        elif signature.startswith(b'RIFF') and signature[8:12] == b'WEBP':
-            mime = 'image/webp'
-    if suffix == '.zip' or mime in {'application/zip', 'application/x-zip-compressed'}:
+    if suffix == ".gz" or mime in {"application/gzip", "application/x-gzip"}:
+        return _render_gzip(source)
+    mime = _detect_image_mime(source, mime)
+    if suffix == ".zip" or mime in {"application/zip", "application/x-zip-compressed"}:
         return archive_text_pages(source)
     document = source
     if suffix in {".doc", ".docx"}:
-        profile = work / "profile"
-        ensure_private_directory(profile / "user")
-        atomic_write_private_bytes(
-            profile / "user/registrymodifications.xcu",
-            b"""<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item><item oor:path="/org.openoffice.Office.Writer/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>2</value></prop></item></oor:items>""",
-        )
-        # LibreOffice writes temporary copies of the document to TMPDIR. Keep
-        # them in the private, disposable work directory. Its single-instance
-        # pipe ignores TMPDIR and still needs a writable /tmp or /var/tmp; a
-        # read-only home directory only costs warnings.
-        temp = work / "tmp"
-        ensure_private_directory(temp)
-        _run(
-            [
-                _executable("soffice"),
-                f"-env:UserInstallation={profile.as_uri()}",
-                "--headless",
-                "--norestore",
-                "--convert-to",
-                "pdf:writer_pdf_Export",
-                "--outdir",
-                str(work),
-                str(source),
-            ],
-            temp=temp,
-        )
-        document = work / (source.stem + ".pdf")
+        document = _convert_office_to_pdf(source, work)
         mime = "application/pdf"
-        if not document.is_file():
-            raise FamiliekilderError("Dokumentkonvertering feilet")
     pages = []
     started = time.monotonic()
     if mime == "application/pdf" or suffix == ".pdf":
-        match = re.search(
-            r"^Pages:\s+(\d+)", _run([_executable("pdfinfo"), str(document)]), re.M
-        )
-        if not match or not 1 <= int(match[1]) <= MAX_PAGES:
-            raise FamiliekilderError("Ugyldig eller for stort sidetall")
-        for n in range(1, int(match[1]) + 1):
-            if time.monotonic() - started > 300:
-                raise FamiliekilderError("Vedlegget overskred behandlingstiden")
-            prefix = work / f"page-{n}"
-            _run(
-                [
-                    _executable("pdftoppm"),
-                    "-f",
-                    str(n),
-                    "-l",
-                    str(n),
-                    "-scale-to",
-                    "1800",
-                    "-singlefile",
-                    "-png",
-                    str(document),
-                    str(prefix),
-                ]
-            )
-            text = _run(
-                [
-                    _executable("pdftotext"),
-                    "-f",
-                    str(n),
-                    "-l",
-                    str(n),
-                    "-layout",
-                    str(document),
-                    "-",
-                ]
-            )
-            pages.append(
-                {"page": n, "text": text, "image_path": str(prefix.with_suffix(".png"))}
-            )
-    elif mime in {"image/jpeg", "image/png", "image/gif", "image/webp"} or suffix in {".jpg", ".jpeg", ".png", ".gif", ".webp"}:
-        from PIL import Image
-
-        with Image.open(source) as img:
-            frames = getattr(img, 'n_frames', 1)
-            if img.format == 'MPO':
-                # Phone cameras store an HDR gain map, depth map or preview as
-                # extra MPF pictures in an ordinary photo. Only the primary
-                # picture is the page; the rest are not separate pages.
-                frames = 1
-            if not 1 <= frames <= MAX_PAGES:
-                raise FamiliekilderError('Bildet har for mange animasjonsbilder')
-            for frame in range(frames):
-                img.seek(frame)
-                picture = img.convert('RGB')
-                picture.thumbnail((1800, 1800))
-                target = work / f'image-{frame + 1}.png'
-                picture.save(target)
-                pages.append({'page': frame + 1, 'text': '', 'image_path': str(target)})
-    elif mime in {'message/global-headers', 'text/rfc822-headers', 'message/delivery-status',
-                  'message/global-delivery-status'}:
+        pages = _render_pdf_pages(document, work, started)
+    elif mime in {"image/jpeg", "image/png", "image/gif", "image/webp"} or suffix in {
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".gif",
+        ".webp",
+    }:
+        pages = _render_image_pages(source, work)
+    elif mime in {
+        "message/global-headers",
+        "text/rfc822-headers",
+        "message/delivery-status",
+        "message/global-delivery-status",
+    }:
         data = _bounded_text_bytes(source)
         try:
-            text = data.decode('utf-8-sig')
+            text = data.decode("utf-8-sig")
         except UnicodeError:
-            raise FamiliekilderError('Meldingsvedlegget kunne ikke leses som komplett tekst') from None
-        if '\x00' in text:
-            raise FamiliekilderError('Meldingsvedlegget inneholder binærdata')
+            raise FamiliekilderError(
+                "Meldingsvedlegget kunne ikke leses som komplett tekst"
+            ) from None
+        if "\x00" in text:
+            raise FamiliekilderError("Meldingsvedlegget inneholder binærdata")
         _append_text_pages(pages, text)
     else:
         # Bound the source before extract_text reads TXT/HTML or another text

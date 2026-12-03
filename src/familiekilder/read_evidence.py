@@ -1,4 +1,4 @@
-"""Actionable, source-version-bound diagnostics; never grant reading credit."""
+"""Actionable, source-version-bound diagnostics for read calls."""
 import json
 import time
 
@@ -8,7 +8,9 @@ from .sources import REGISTRY
 
 def receipt_current(runtime, observation):
     checker = getattr(runtime, 'receipt_is_current', None)
-    return checker(observation) if checker else bool(observation and time.monotonic() - observation['at'] <= 900)
+    if checker:
+        return checker(observation)
+    return bool(observation and time.monotonic() - observation['at'] <= 900)
 
 
 def snapshot_key(runtime):

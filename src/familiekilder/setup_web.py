@@ -947,7 +947,7 @@ def _reuse_running(
                 ):
                     print(
                         f"En annen versjon av oppsettet kjører allerede på {origin}. "
-                        "Avslutt den kjørende veiviseren (med «Avslutt oppsett» eller Ctrl+C) "
+                        "Avslutt den kjørende veiviseren (med «Avslutt» eller Ctrl+C) "
                         "og prøv igjen.",
                         file=sys.stderr,
                         flush=True,
@@ -957,7 +957,17 @@ def _reuse_running(
                     print(
                         f"Oppsettet for denne datamappen kjører allerede på {origin}, "
                         f"ikke på port {port}. Avslutt den kjørende veiviseren "
-                        "(med «Avslutt oppsett» eller Ctrl+C) først hvis du vil bruke en annen port.",
+                        "(med «Avslutt» eller Ctrl+C) først hvis du vil bruke en annen port.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    return 1
+                if local and not running_local_only and running_port == setup_page.SETUP_PORT:
+                    print(
+                        f"Oppsettet for denne datamappen kjører allerede på {origin} med "
+                        "tilgang fra oppsettssiden på GitHub Pages. Avslutt den kjørende "
+                        "veiviseren (med «Avslutt» eller Ctrl+C) først hvis du vil starte "
+                        "kun lokalt med --local.",
                         file=sys.stderr,
                         flush=True,
                     )
@@ -1075,7 +1085,7 @@ def serve(
                         f"veiviseren. Bruk adressen over: {active.origin}",
                         flush=True,
                     )
-                print("Lukk med «Avslutt oppsett» eller Ctrl+C.", flush=True)
+                print("Lukk med «Avslutt» eller Ctrl+C.", flush=True)
 
                 if open_browser:
                     target_url = _target_browser_url(active.origin, actual_port, local=local)

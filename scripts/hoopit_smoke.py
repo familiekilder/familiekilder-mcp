@@ -16,9 +16,10 @@ second, no retry):
    ``--posts`` posts are tried),
 3. ``me/occurrences/`` for the next ``--days`` days.
 
-It prints one JSON object with counts, IDs, titles and times, and any
-version warning Hoopit sent. It never prints the token, comment texts, post
-texts or names of people.
+It prints one JSON object with counts, IDs, raw titles, group names and times,
+and any version warning Hoopit sent. It never prints the token, comment texts,
+post bodies or dedicated person-name fields (titles and group names are kept as
+returned by Hoopit).
 """
 
 from __future__ import annotations

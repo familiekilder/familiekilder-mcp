@@ -76,6 +76,15 @@ oppdatering. Da vises pull requesten som flettet (**Merged**), og commitene
 dine blir med i historikken. Til det skjer, står pull requesten åpen, også
 etter at den er godkjent.
 
+## Utvikling og kvalitetssikring
+
+Kodeagenter brukes aktivt under utviklingen av prosjektet. Kvaliteten sikres
+gjennom automatiserte tester med falske transporter (`scripts/test`), statisk
+kodekontroll (`uvx ruff@0.17.4 check .`), egne kontraktstester for lesemodus og
+nettverksgrenser, samt åpen sporing i [funksjonsmatrisen](docs/service-capabilities.md)
+og [veien til 1.0](docs/release.md) av hva som er og ikke er prøvd mot ekte
+tjenester.
+
 ## Reglene du må kjenne
 
 - **Serveren skal bare lese.** Kommandolinjen og MCP-serveren skal ikke kunne

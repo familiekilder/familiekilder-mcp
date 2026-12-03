@@ -349,9 +349,10 @@ class ServeLifecycleAndOrderTests(SetupReopenCase):
                 )
                 self.assertIn(setup_page.PAGES_URL, stdout2.getvalue())
 
-                # Reuse with --local opens the local wizard URL directly.
+                # Reuse with --local must refuse to reuse a Pages-enabled wizard.
                 opened.clear()
                 stdout3 = io.StringIO()
+                stderr3 = io.StringIO()
                 with (
                     patch.object(
                         setup_web,
@@ -359,10 +360,13 @@ class ServeLifecycleAndOrderTests(SetupReopenCase):
                         side_effect=AssertionError("reuse must never renew defaults"),
                     ),
                     contextlib.redirect_stdout(stdout3),
+                    contextlib.redirect_stderr(stderr3),
                 ):
                     code = setup_web.serve(self.root, port=None, open_browser=True, local=True)
-                self.assertEqual(code, 0)
-                self.assertEqual(opened, [f"http://127.0.0.1:{self.fixed_port}"])
+                self.assertEqual(code, 1)
+                self.assertEqual(opened, [])
+                self.assertIn("--local", stderr3.getvalue())
+                self.assertIn("«Avslutt»", stderr3.getvalue())
 
                 # --port 0 promises the local wizard, also when one is reused.
                 opened.clear()

@@ -12,7 +12,6 @@ Nothing in this module prints or logs.  Secret-bearing objects redact their
 from __future__ import annotations
 
 from . import auth_lifecycle as lifecycle
-from .api_transport import ApiRequestNotSent
 
 import base64
 import hmac
@@ -28,16 +27,20 @@ from typing import Any, Callable, Mapping, Protocol
 
 from .api_transport import ApiHTTPError, ApiTransport, ApiTransportError
 from .auth_common import (
+    RefreshFailurePolicy,
     base64url,
     canonical_sha256,
     fingerprint_matches,
     has_invalid_percent_encoding,
     is_plain_text,
     normalize_public_host,
+    obtain_recoverable_refresh,
     random_urlsafe,
     read_private_mapping,
     safe_call,
+    token_rotated,
     utc_iso,
+    validate_timestamp,
 )
 from .core import FamiliekilderError
 from .private_lock import private_source_lock
@@ -1096,6 +1099,78 @@ def import_native_grant(root, payload, *, handoff_id, replace_existing=False,
             "userinfo_verified": True, "tenant_verified": True}
 
 
+def _commit_vigilo_refresh(
+    root: Path | str | None,
+    session: Mapping[str, Any],
+    config: ClientConfig,
+    obtained: Any,
+    access_token_validator: AccessTokenValidator | None,
+) -> tuple[dict[str, Any], str, bool]:
+    access_token, refresh_token = _validated_token_response(
+        obtained.response, str(session["refresh_token"])
+    )
+    validator = access_token_validator or _pyjwt_access_token_validator
+    try:
+        claims, tenant_name = _validate_remote_token(
+            obtained.client,
+            config,
+            access_token,
+            validator,
+            obtained.validation_time,
+            verify_remote=obtained.verify_remote,
+        )
+        if (
+            not hmac.compare_digest(
+                _required_claim(claims, "sub").encode("utf-8"),
+                str(session["subject"]).encode("utf-8"),
+            )
+            or not hmac.compare_digest(
+                _required_claim(claims, "personId").encode("utf-8"),
+                str(session["person_id"]).encode("utf-8"),
+            )
+            or not hmac.compare_digest(
+                _required_claim(claims, "tenantId").encode("utf-8"),
+                str(session["tenant_id"]).encode("utf-8"),
+            )
+        ):
+            raise VigiloReauthenticationRequired(
+                "Den fornyede Vigilo-økten har en annen identitetsbinding"
+            )
+        value = _session_value(
+            config,
+            access_token,
+            refresh_token,
+            claims,
+            issued_at=obtained.validation_time,
+            tenant_name=tenant_name,
+            transaction_id=obtained.transaction_id,
+        )
+        if session.get("native_handoff_id"):
+            value["native_handoff_id"] = session["native_handoff_id"]
+        atomic_write_private_json(session_path(root), value)
+    except VigiloReauthenticationRequired:
+        raise
+    except (VigiloOAuthError, PrivateStateError):
+        raise VigiloRefreshUncertain(
+            "Vigilo-refresh kunne ikke fullvalideres; svaret er lagret"
+        ) from None
+    lifecycle.clear_response(root, SOURCE)
+    marker_cleared = False
+    try:
+        _write_marker(
+            root,
+            "refresh-completed",
+            at=obtained.validation_time,
+            transaction_id=obtained.transaction_id,
+        )
+        marker_cleared = remove_private_file(refresh_block_path(root))
+    except (VigiloOAuthError, PrivateStateError):
+        # A matching in-flight marker plus the committed transaction ID is
+        # sufficient recovery evidence; cleanup can be retried later.
+        marker_cleared = False
+    return value, refresh_token, marker_cleared
+
+
 @lifecycle.operation('vigilo', 'refresh')
 def refresh_session(
     root: Path | str | None,
@@ -1106,149 +1181,67 @@ def refresh_session(
 ) -> dict[str, Any]:
     """Rotate once; unknown outcomes remain durably blocked."""
 
+    policy = RefreshFailurePolicy(
+        reauth_error=VigiloReauthenticationRequired,
+        uncertain_error=VigiloRefreshUncertain,
+        fatal_error=VigiloFatalConfigurationError,
+        not_sent_message="Fornyelsesforespørselen ble ikke sendt; kan forsøkes ved neste runde",
+        fatal_message="Vigilo avviste appregistreringen",
+        invalid_grant_message="Vigilo-refresh-tokenet er avvist",
+        uncertain_message="Vigilo-refresh fikk ukjent resultat",
+    )
     with private_source_lock(root, SOURCE):
         if not consent_status(root)["current"]:
             raise VigiloReauthenticationRequired("Vigilo-samtykke mangler")
         session = _read_session(root)
         reason, old_transaction = _marker_state(root)
-        saved = lifecycle.saved_response(root, SOURCE, session, old_transaction) if reason == 'refresh-in-flight' else None
+        saved = (
+            lifecycle.saved_response(root, SOURCE, session, old_transaction)
+            if reason == "refresh-in-flight"
+            else None
+        )
         if saved is None:
             session = local_session_for_use(root)
         config = load_client_config(root)
-        validation_time = time.time() if at is None else at
-        if (
-            isinstance(validation_time, bool)
-            or not isinstance(validation_time, (int, float))
-            or not math.isfinite(validation_time)
-            or validation_time <= 0
-        ):
-            raise VigiloOAuthError("Ugyldig tidspunkt for Vigilo-refresh")
-        validation_time = float(validation_time)
-        requested_at = validation_time
-        if saved is not None:
-            transaction_id = old_transaction
-            response = saved['response']
-            validation_time = lifecycle.recovery_validation_time(response, saved['received_at'], requested_at)
-            client = lifecycle.observe_transport(root, SOURCE, transport or _default_transport(config), at=validation_time, capture_response=False)
-            lifecycle.record(root, SOURCE, 'response_recovered', at=time.time() if at is None else at)
-        else:
-            transaction_id = _new_transaction_id()
-            _write_marker(
-                root,
-                "refresh-in-flight",
-                at=validation_time,
-                transaction_id=transaction_id,
-            )
-            client = lifecycle.observe_transport(root, SOURCE, transport or _default_transport(config), at=validation_time, capture_response=False)
-            try:
-                response = client.post_form(
-                    TOKEN_ENDPOINT,
-                    {
-                        "grant_type": "refresh_token",
-                        "refresh_token": str(session["refresh_token"]),
-                    },
-                    headers={"Authorization": _basic_auth(config)},
-                )
-            except ApiRequestNotSent:
-                remove_private_file(refresh_block_path(root))
-                raise VigiloRefreshUncertain('Fornyelsesforespørselen ble ikke sendt; kan forsøkes ved neste runde') from None
-            except ApiHTTPError as exc:
-                if exc.error_code in {
-                    "invalid_client",
-                    "unauthorized_client",
-                    "invalid_scope",
-                    "invalid_request",
-                }:
-                    _write_marker(
-                        root, "fatal-client-configuration", at=validation_time
-                    )
-                    raise VigiloFatalConfigurationError(
-                        "Vigilo avviste appregistreringen"
-                    ) from None
-                if exc.error_code == 'invalid_grant':
-                    _write_marker(root, 'invalid-grant', at=validation_time)
-                    raise VigiloReauthenticationRequired('Vigilo-refresh-tokenet er avvist') from None
-                raise VigiloRefreshUncertain('Vigilo-fornyelsen har ukjent utfall') from None
-            except Exception:
-                raise VigiloRefreshUncertain(
-                    "Vigilo-refresh fikk ukjent resultat"
-                ) from None
-            if not isinstance(response, Mapping):
-                raise VigiloReauthenticationRequired(
-                    "Vigilo-refresh returnerte ugyldige data"
-                )
-            validation_time = time.time() if at is None else float(at)
-            lifecycle.save_response(root, SOURCE, session, transaction_id, response, at=validation_time)
-        access_token, refresh_token = _validated_token_response(
-            response, str(session["refresh_token"])
+        requested_at = validate_timestamp(at, "Ugyldig tidspunkt for Vigilo-refresh", VigiloOAuthError)
+        obtained = obtain_recoverable_refresh(
+            root=root,
+            source=SOURCE,
+            session=session,
+            saved=saved,
+            old_transaction=old_transaction,
+            requested_at=requested_at,
+            at=at,
+            new_transaction_id=_new_transaction_id,
+            mark_blocked=_write_marker,
+            clear_marker=lambda: remove_private_file(refresh_block_path(root)),
+            build_transport=lambda: transport or _default_transport(config),
+            send_refresh=lambda client: client.post_form(
+                TOKEN_ENDPOINT,
+                {
+                    "grant_type": "refresh_token",
+                    "refresh_token": str(session["refresh_token"]),
+                },
+                headers={"Authorization": _basic_auth(config)},
+            ),
+            extract_oauth_error=lambda exc: exc.error_code if isinstance(exc, ApiHTTPError) else None,
+            policy=policy,
+            invalid_mapping_message="Vigilo-refresh returnerte ugyldige data",
         )
-        validator = access_token_validator or _pyjwt_access_token_validator
-        try:
-            claims, tenant_name = _validate_remote_token(
-                client,
-                config,
-                access_token,
-                validator,
-                validation_time,
-                verify_remote=saved is None or requested_at <= saved['received_at'] + 60,
+        value, refresh_token, marker_cleared = _commit_vigilo_refresh(
+            root, session, config, obtained, access_token_validator
+        )
+        if saved is not None and float(value["expires_at"]) <= requested_at + 60:
+            return refresh_session(
+                root, transport=transport, access_token_validator=access_token_validator, at=at
             )
-            if not hmac.compare_digest(
-                _required_claim(claims, "sub").encode("utf-8"),
-                str(session["subject"]).encode("utf-8"),
-            ) or not hmac.compare_digest(
-                _required_claim(claims, "personId").encode("utf-8"),
-                str(session["person_id"]).encode("utf-8"),
-            ) or not hmac.compare_digest(
-                _required_claim(claims, "tenantId").encode("utf-8"),
-                str(session["tenant_id"]).encode("utf-8"),
-            ):
-                raise VigiloReauthenticationRequired(
-                    "Den fornyede Vigilo-økten har en annen identitetsbinding"
-                )
-            value = _session_value(
-                config,
-                access_token,
-                refresh_token,
-                claims,
-                issued_at=validation_time,
-                tenant_name=tenant_name,
-                transaction_id=transaction_id,
-            )
-            if session.get("native_handoff_id"):
-                value["native_handoff_id"] = session["native_handoff_id"]
-            atomic_write_private_json(session_path(root), value)
-        except VigiloReauthenticationRequired:
-            raise
-        except (VigiloOAuthError, PrivateStateError):
-            raise VigiloRefreshUncertain(
-                "Vigilo-refresh kunne ikke fullvalideres; svaret er lagret"
-            ) from None
-        lifecycle.clear_response(root, SOURCE)
-        marker_cleared = False
-        try:
-            _write_marker(
-                root,
-                "refresh-completed",
-                at=validation_time,
-                transaction_id=transaction_id,
-            )
-            marker_cleared = remove_private_file(refresh_block_path(root))
-        except (VigiloOAuthError, PrivateStateError):
-            # A matching in-flight marker plus the committed transaction ID is
-            # sufficient recovery evidence; cleanup can be retried later.
-            marker_cleared = False
-        if saved is not None and float(value['expires_at']) <= requested_at + 60:
-            return refresh_session(root, transport=transport, access_token_validator=access_token_validator, at=at)
         return {
             "refreshed": True,
-            "refresh_token_rotated": not hmac.compare_digest(
-                str(session["refresh_token"]).encode("utf-8"),
-                refresh_token.encode("utf-8"),
-            ),
+            "refresh_token_rotated": token_rotated(session["refresh_token"], refresh_token),
             "access_expires_at": utc_iso(float(value["expires_at"])),
             "access_token_verified": True,
-            "userinfo_verified": saved is None or requested_at <= saved['received_at'] + 60,
-            "tenant_verified": saved is None or requested_at <= saved['received_at'] + 60,
+            "userinfo_verified": obtained.verify_remote,
+            "tenant_verified": obtained.verify_remote,
             "refresh_marker_cleanup_pending": not marker_cleared,
         }
 

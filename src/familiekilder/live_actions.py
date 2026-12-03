@@ -46,7 +46,7 @@ def register_source_context_reads(server, runtime, source):
         def add_tool(self, fn, name=None, **kwargs):
             annotations = kwargs.get("annotations")
             if annotations is None or annotations.model_dump(by_alias=True).get("readOnlyHint") is not True:
-                raise FamiliekilderError("Skyggeleseren kan bare registrere leseverktøy")
+                raise FamiliekilderError("Lesemodus kan bare registrere leseverktøy")
             return server.add_tool(fn, name=name, **kwargs)
 
     register_actions(Reads(), runtime, source)

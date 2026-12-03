@@ -34,7 +34,7 @@ from familiekilder.private_state import (
     atomic_write_private_json,
     read_private_json,
 )
-from familiekilder.read_cache import account_scope
+from familiekilder.read_cache import ReadCache, account_scope
 from familiekilder_testing.hoopit import (
     OCCURRENCES,
     OTHER_TOKEN,
@@ -108,7 +108,7 @@ class ConnectTokenTests(unittest.TestCase):
         self.assertTrue(all(bearer == TOKEN for _, bearer, _ in transport.gets))
         self.assertTrue(all(headers.get("Version") == "1" for _, _, headers in transport.gets))
         self.assertEqual(result["scopes_verified"], ["posts:read", "events:read"])
-        self.assertEqual(result["scope_not_checked"], "events:respond")
+        self.assertNotIn("scope_not_checked", result)
         self.assertNotIn(TOKEN, json.dumps(result))
         stored = read_private_json(session_path(self.root))
         self.assertEqual(stored["token"], TOKEN)
@@ -142,14 +142,50 @@ class ConnectTokenTests(unittest.TestCase):
             self.assertNotIn(scope, str(raised.exception))
             self.assertFalse(session_path(self.root).exists())
 
-    def test_a_stored_token_is_replaced_only_when_asked_and_keeps_its_account(self):
+    def test_a_stored_token_is_replaced_only_when_asked_and_rotates_on_new_token(self):
         self.connect()
         scope = account_scope(self.root, "hoopit")
         with self.assertRaises(HoopitAuthError):
             self.connect(token=OTHER_TOKEN)
+        self.connect(token=TOKEN, replace_existing=True)
+        self.assertEqual(account_scope(self.root, "hoopit"), scope)
         self.connect(token=OTHER_TOKEN, replace_existing=True)
         self.assertEqual(token_for_use(self.root).token, OTHER_TOKEN)
-        self.assertEqual(account_scope(self.root, "hoopit"), scope)
+        self.assertNotEqual(account_scope(self.root, "hoopit"), scope)
+
+    def test_replacing_token_discards_previous_account_cache(self):
+        self.connect(token=TOKEN)
+        first_scope = account_scope(self.root, "hoopit")
+        cache = ReadCache(self.root, clock=lambda: NOW)
+        key = {"kind": "post", "id": "fictional-1"}
+        loads: list[str] = []
+
+        def load_first():
+            loads.append("first")
+            return {"title": "Fiktiv konto A"}
+
+        def load_second():
+            loads.append("second")
+            return {"title": "Fiktiv konto B"}
+
+        first = cache.fetch("hoopit", "detail", key, load_first, max_age=300)
+        cached = cache.fetch("hoopit", "detail", key, load_first, max_age=300)
+        self.assertFalse(first["cache_hit"])
+        self.assertTrue(cached["cache_hit"])
+        self.assertEqual(loads, ["first"])
+
+        self.connect(token=OTHER_TOKEN, replace_existing=True)
+        second_scope = account_scope(self.root, "hoopit")
+        self.assertNotEqual(second_scope, first_scope)
+
+        after_switch = cache.fetch("hoopit", "detail", key, load_second, max_age=300)
+        self.assertFalse(after_switch["cache_hit"])
+        self.assertEqual(after_switch["data"], {"title": "Fiktiv konto B"})
+        self.assertEqual(loads, ["first", "second"])
+        self.assertEqual(cache.peek("hoopit", "detail", key), {"title": "Fiktiv konto B"})
+        files = list((self.root / ".private" / "read-cache").glob("hoopit--*.json"))
+        self.assertEqual(len(files), 1)
+        self.assertEqual(read_private_json(files[0])["scope"], second_scope)
 
     def test_rejection_and_missing_scope_stay_until_a_new_token(self):
         self.connect()
@@ -199,7 +235,7 @@ class UnreadableSessionTests(unittest.TestCase):
         with self.assertRaises(HoopitReauthenticationRequired):
             token_for_use(self.root)
 
-    def test_replacing_keeps_the_account_and_logout_removes_it(self):
+    def test_replacing_rotates_the_account_and_logout_removes_it(self):
         scope = read_private_json(session_path(self.root))["account_scope"]
         with self.assertRaises(HoopitAuthError):
             connect_token(
@@ -213,7 +249,7 @@ class UnreadableSessionTests(unittest.TestCase):
             rate_limiter=NoopLimiter(),
         )
         self.assertEqual(token_for_use(self.root).token, OTHER_TOKEN)
-        self.assertEqual(account_scope(self.root, "hoopit"), scope)
+        self.assertNotEqual(account_scope(self.root, "hoopit"), scope)
         session_path(self.root).write_text("ikke json", encoding="utf-8")
         self.assertTrue(logout(self.root)["session_removed"])
         self.assertFalse(session_path(self.root).exists())

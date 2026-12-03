@@ -370,7 +370,7 @@ class AuthorizedClient:
             or session.get("attachment_hosts") != list(config.attachment_hosts)
             or len(config.attachment_hosts) > MAX_ATTACHMENT_HOSTS
         ):
-            raise SourceUnavailable("Spond-providerprofilens runtimebinding er ugyldig")
+            raise SourceUnavailable("Spond-klientoppsettet stemmer ikke med den lagrede økten")
         self.api_root = config.api_root
         self.app_version = config.app_version
         self.attachment_hosts = frozenset(config.attachment_hosts)

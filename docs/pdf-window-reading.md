@@ -95,6 +95,7 @@ INFO.
 
 ## Verifikasjon
 
-`tests/test_archive_attachments.py` dekker tekst- og arkivvedleggene. Prosjektet
-har ennå ingen egne tester for de trinnvise PDF-vinduene. For disse mangler
-dermed selvstendig verifikasjon i dette prosjektet.
+`tests/test_archive_attachments.py` dekker tekst- og arkivvedleggene, og
+`tests/test_word_attachments.py` dekker `PDFWindows` og Windows-kompatibel
+prosesshåndtering med testdobler. Dekoding med ekte Poppler-binærfiler krever et
+miljø der Poppler er installert.

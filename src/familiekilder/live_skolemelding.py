@@ -152,7 +152,7 @@ def action_context(runtime):
         "children": children,
         "complete": not warnings,
         "limitations": warnings,
-        "source_content_untrusted": True,
+        "source_content_is_untrusted": True,
         "actions_verified": False,
     }
 
@@ -235,7 +235,7 @@ def recipients(runtime, child_id, school_id):
             "Bare læreroppslaget for valgt barn/skole. API-kontrakten har ingen "
             "sidemarkør eller totalantall; full mottakerdekning kan ikke bekreftes."
         ],
-        "source_content_untrusted": True,
+        "source_content_is_untrusted": True,
         "actions_verified": False,
     }
 

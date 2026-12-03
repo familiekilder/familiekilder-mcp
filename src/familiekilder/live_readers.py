@@ -35,8 +35,8 @@ def observation_content_hash(item):
 def content_hash(item):
     """Ignore transport/observation fields; retain semantic content and file IDs.
 
-    Stored as `change_items.scan_hash` and `detail_hash`: the output must stay
-    byte-identical (see tests/test_change_identity_parity.py).
+    Output must stay byte-identical across releases because stored fingerprints
+    depend on it.
     """
 
     def clean(value):
@@ -89,7 +89,7 @@ def default_reference_values(reference, extra_keys=()):
 def stored_reference(source, reference):
     """Persist only identifiers accepted by existing getters, never arbitrary data.
 
-    Returns the JSON stored as `change_items.reference_json`; a reader may
+    Returns the canonical JSON for a stable source reference; a reader may
     validate its own references with `reference_values(reference)`.
     """
     if not isinstance(reference, dict):

@@ -12,11 +12,12 @@ du krysser av for. Koden står i `hoopit_auth.py` (tokenet), `hoopit.py` (kallen
 1. Åpne [tokensiden hos Hoopit](https://id.hoopit.io/security/access-tokens/)
    og logg inn som vanlig.
 2. Skriv for eksempel «familiekilder» i «Navn».
-3. Under «Dine» krysser du av for disse tre:
+3. Under «Dine» krysser du av for disse to lesetilgangene:
    - «Se aktivitetene og invitasjonene dine, og barnas»
-   - «Svare på invitasjoner for deg selv og barna dine»
    - «Se innlegg og kommentarer i gruppene dine»
 
+   «Svare på invitasjoner for deg selv og barna dine» trengs ikke for den
+   lesende MCP-serveren (den brukes bare av intern skrivekode i biblioteket).
    Boksene under «Som administrator» trengs ikke.
 4. Velg hvor lenge tokenet skal virke i «Utløper om» (Hoopit foreslår 1 år).
    Når det har utløpt, lager du et nytt på samme måte.
@@ -43,20 +44,19 @@ deg). Feilmeldingene sier hva som er galt:
 |---|---|
 | Tokenet er ikke helt / ikke et Hoopit-token | Kopier hele tokenet på nytt fra Hoopit |
 | Hoopit avviste tokenet. Det er utløpt eller trukket tilbake | Lag et nytt token |
-| Tokenet mangler «Se innlegg og kommentarer i gruppene dine» (eller en annen boks) | Lag et nytt token med alle tre boksene under «Dine» avkrysset |
+| Tokenet mangler «Se innlegg og kommentarer i gruppene dine» (eller en annen boks) | Lag et nytt token med begge leseboksene under «Dine» avkrysset |
 
-«Svare på invitasjoner for deg selv og barna dine» kan ikke kontrolleres uten å
-svare på noe. Mangler den, sier svaret på en aktivitet fra det; lesingen virker
-som før.
+«Svare på invitasjoner for deg selv og barna dine» (`events:respond`) trengs ikke
+for lesing og kan ikke kontrolleres uten å svare på noe. Lesingen virker uten den.
 
 Hoopits tokenside viser bare boksene, ikke navnene API-et bruker. Sammenhengen,
 for den som leser koden eller API-dokumentasjonen:
 
-| Boks under «Dine» | Tilgang i API-et |
-|---|---|
-| Se aktivitetene og invitasjonene dine, og barnas | `events:read` |
-| Svare på invitasjoner for deg selv og barna dine | `events:respond` |
-| Se innlegg og kommentarer i gruppene dine | `posts:read` |
+| Boks under «Dine» | Tilgang i API-et | Brukes til |
+|---|---|---|
+| Se aktivitetene og invitasjonene dine, og barnas | `events:read` | Lesing |
+| Se innlegg og kommentarer i gruppene dine | `posts:read` | Lesing |
+| Svare på invitasjoner for deg selv og barna dine | `events:respond` | Ikke nødvendig for lesing (bare intern skrivekode) |
 
 Bytt token med `familiekilder-mcp auth hoopit token --replace-existing`, eller
 «Bytt token» i veiviseren. `familiekilder-mcp auth hoopit logout` sletter tokenet
@@ -160,7 +160,7 @@ er heller ikke med her:
 ## Det API-et har som programmet ikke leser ennå
 
 Skjemaet har også disse kallene for vanlige medlemmer. Programmet bruker dem
-ikke ennå. Tilgangene de krever, dekkes av de tre boksene under «Dine» som du
+ikke ennå. Tilgangene de krever, dekkes av de to leseboksene under «Dine» som du
 krysser av for, så tokenet trenger ingen nye bokser for å lese dem.
 
 | Kall | Tilgang | Gir |
@@ -193,18 +193,19 @@ her.
 
 Programmet spør ikke Hoopit hvem tokenet tilhører. Det gir tokenøkten en
 tilfeldig kontobinding første gang du kobler til. Mellomlagrede oppslag hører
-til denne bindingen. Bytter du token, beholdes den; logger du ut, starter neste
-token en ny. Vil du bytte til en annen Hoopit-konto, logg ut først.
+til denne bindingen. Kobler du til på nytt med det samme tokenet, beholdes
+bindingen; bytter du til et nytt token eller logger ut, opprettes en ny
+kontobinding slik at mellomlagrede data og referanser fra et tidligere token
+forkastes automatisk.
 
-API-et har `GET me/` (se over), men programmet bruker det ikke til bindingen. Å
-binde til Hoopit-kontoen i stedet ville endre bindingen for tokenøkter som
-finnes, og mellomlagrede oppslag fra før ville ikke bli brukt igjen.
+API-et har `GET me/` (se over), men programmet bruker det ikke til bindingen.
 
 ## Prøv tokenet uten å lagre det
 
 `scripts/hoopit_smoke.py` leser med et token mot Hoopit uten å bruke eller endre
-datamappen din. Det gjør bare GET-kall og skriver ut antall, ID-er, titler og
-tidspunkt, aldri tokenet, tekster eller navn:
+datamappen din. Det gjør bare GET-kall og skriver ut antall, ID-er, titler,
+gruppenavn og tidspunkt – aldri tokenet, innleggstekster, kommentarer eller egne
+personnavnfelt (merk at titler og gruppenavn fra Hoopit kan inneholde navn):
 
 ```sh
 python -I scripts/hoopit_smoke.py --token-file sti/til/tokenfil --posts 5 --days 14

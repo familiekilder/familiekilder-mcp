@@ -28,15 +28,26 @@ innlogging ennå. Løftet over gjelder Mac til innlogging, liste, meldingsdetalj
 og vedlegg er bekreftet på de andre systemene og nettleserne, slik punktene
 under krever per tjeneste.
 
-## Prøveordning utenfor 1.0
+## Prøveordning og valgfrie tillegg utenfor 1.0
 
-[HTTP og egen vert](alltid-pa.md) inngår ikke i løftet for 1.0 og blokkerer
-ikke lokal 1.0. Den første prøven på en ekte Fly-vert bekreftet utrulling,
-flytting av innloggingen for Spond, tilkobling fra Claude og
-ChatGPT på nett og iPhone og fra Codex CLI, en planlagt skykjøring og
-Word-vedlegg. Kildene med BankID-innlogging og drift over tid må fortsatt
-bekreftes særskilt; se
-[Prøvd på ekte vert](alltid-pa.md#prøvd-på-ekte-vert).
+Kjerneområdet i 1.0 er lokal MCP over stdio med standardprofil og innebygd
+appoppsett. Disse delene ligger i pakken, men inngår ikke i 1.0-løftet og
+blokkerer ikke utgivelse:
+
+- **[HTTP og egen vert (`remote`, `deploy fly`)](alltid-pa.md) – prøveordning.**
+  Den første prøven på en ekte Fly-vert bekreftet utrulling, flytting av
+  innloggingen for Spond, tilkobling fra Claude og ChatGPT på nett og iPhone og
+  fra Codex CLI, en planlagt skykjøring og Word-vedlegg. Kildene med
+  BankID-innlogging og drift over tid må fortsatt bekreftes særskilt; se
+  [Prøvd på ekte vert](alltid-pa.md#prøvd-på-ekte-vert).
+- **[Profiler (`--profile`) og passordhjelper (`password`)](personal-profiles.md)
+  – valgfritt.** Trengs ikke for vanlig oppsett; passordhjelperen er av som
+  standard.
+- **Signerte providerpakker (`onboard`) – avansert/internt.** Den åpne pakken
+  har ingen innebygde nøkler for providerpakker; bruk innebygd oppsett eller
+  egen klientfil.
+- **Intern skrivekode i biblioteket.** Kan ikke slås på fra den selvstendige
+  CLI-en eller MCP-serveren.
 
 ## Før stabil utgivelse
 
@@ -53,6 +64,9 @@ bekreftes særskilt; se
   gir ikke denne bekreftelsen, og det gjør heller ikke et innebygd oppsett.
   Ingen ekte skrivehandling trengs for leseløftet.
 - Den tekniske sjekken under må bestå på Python 3.11 og 3.14 på Mac.
+- Standardinstallasjonen (`install.sh` og `install.ps1`) bør knyttes til en
+  tagget utgivelse med verifisert SHA-256 og hash-låste avhengigheter i stedet
+  for flytende `main`-gren.
 - Velg utgiverkonto og kanal. Ved publisering under separat identitet må
   også eiernavn, historikk og offentlige lenker være vurdert. Et tomt
   forfatterfelt i pakken endrer ikke eieren av GitHub-repoet.
@@ -76,7 +90,7 @@ mot den installerte pakken. MCP-testen starter serveren med en tom profil og
 utfører et verktøykall. Ingen ekte kildetjenester kontaktes. Resultater og
 bygde pakker legges i `dist/`; de sendes ingen steder.
 
-GitHub-workflowen kjører samme sjekk på Linux med begge Python-versjonene,
+GitHub-workflowen kjører samme sjekk på Linux og Windows med begge Python-versjonene,
 ved hver push til `main` og hver PR. Tagger starter ingen egen kjøring, fordi
 de peker på en commit som alt er kontrollert fra `main`.
 Den publiserer ikke pakker og trenger ingen publiseringsnøkkel.

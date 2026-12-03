@@ -40,7 +40,6 @@ from urllib.parse import urlsplit
 from .browsers import (
     BrowserBootstrapError,
     MACOS,
-    _codesign_value,  # noqa: F401 - kept for callers of the old name
     _reparse_point,
     catalog,
     saved_browser,
@@ -1540,8 +1539,8 @@ class _LoginWatch:
 def spond_fields(value: Any) -> dict[str, Any]:
     """Validate the four Spond localStorage fields, however they were read.
 
-    The browser bootstrap reads them over CDP; native iOS login reads them
-    from its isolated WebView. Both must pass the same checks.
+    The browser bootstrap reads them over CDP; callers that extract them
+    outside the local browser must pass the same checks.
     """
 
     if not isinstance(value, Mapping) or set(value) != set(_SPOND_STORAGE_KEYS):
@@ -1732,9 +1731,9 @@ def import_extracted_fields(
 ) -> dict[str, Any]:
     """Validate and import auth fields that were read outside the browser.
 
-    Used by native iOS login and the development test. The fields pass the same
-    checks as the CDP extraction and the same private import file and importer
-    as ``bootstrap_spond``.
+    Used when auth fields are extracted outside the local browser bootstrap,
+    and by tests. The fields pass the same checks as the CDP extraction and the
+    same private import file and importer as ``bootstrap_spond``.
     """
 
     if source == "spond":

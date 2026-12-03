@@ -46,6 +46,7 @@ dependencies = [
   "httpx==0.28.1",
   "tomlkit==0.13.3",
   "anyio==4.16.0",
+  # Direct pin for mcp==2.2.0's HTTP transport dependency.
   "httpx2==2.16.2",
   "starlette==1.7.0",
   "uvicorn==0.34.2",

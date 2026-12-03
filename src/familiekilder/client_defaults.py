@@ -247,7 +247,7 @@ def refresh_stored_default(root: Path | str | None, source: str, *, module: Any 
             _write_default(Path(root), source, default, module)
         except (PrivateStateError, OSError):
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 - auth modules may raise any provider-specific error
             # Still pending means nothing was written.
             if has_local_session(module, root) and _newer_default(root, source, module) is not None:
                 raise RenewalRefused from None
@@ -282,7 +282,7 @@ def refresh_stored_defaults(root: Path | str | None) -> list[str]:
                 "lagrede oppsettet er beholdt.",
                 source,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - startup renewal must never crash the wizard/server
             _log.warning(
                 "Det nye innebygde oppsettet for %s kunne ikke lagres nå. Det lagrede "
                 "oppsettet er beholdt og prøves igjen ved neste start.",

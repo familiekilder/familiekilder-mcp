@@ -6,6 +6,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -68,8 +69,11 @@ def _run_file(args, target, work, *, max_output=None, deadline=None):
     try:
         with target.open('wb') as out, tempfile.TemporaryFile(dir=work) as err:
             target.chmod(0o600)
-            process = subprocess.Popen(args, stdout=out, stderr=err,
-                start_new_session=True, env={**os.environ, 'LC_ALL': 'C'}, umask=0o077)
+            popen_kwargs = {'stdout': out, 'stderr': err, 'env': {**os.environ, 'LC_ALL': 'C'}}
+            if sys.platform != 'win32':
+                popen_kwargs['start_new_session'] = True
+                popen_kwargs['umask'] = 0o077
+            process = subprocess.Popen(args, **popen_kwargs)
             try:
                 stop_at = time.monotonic() + PROCESS_SECONDS
                 if deadline is not None:
@@ -90,7 +94,10 @@ def _run_file(args, target, work, *, max_output=None, deadline=None):
                     raise FamiliekilderError('PDF-siden overskred behandlingsgrensen')
             finally:
                 if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    if sys.platform != 'win32':
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
                     process.wait()
     except (OSError, subprocess.SubprocessError):
         raise FamiliekilderError('PDF-behandling kunne ikke fullføres') from None

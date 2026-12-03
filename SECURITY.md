@@ -97,19 +97,33 @@ Slik er grensen mellom nettleseren, oppsettssiden og den lokale serveren satt:
   at Python 3.11+ finnes, laster ned kildekoden fra
   `github.com/familiekilder/familiekilder-mcp` til `./familiekilder-mcp`,
   avviser symbolske lenker og stier utenfor målmappen ved utpakking, og overlater
-  resten til `scripts/setup.py`. Skriptet lagrer en tilfeldig installasjons-ID i
-  `.private/install-id` og i brukerens lokale appdatamappe
-  (`installer-state.json`), så omkjøring fra samme mappe starter direkte uten
-  spørsmål bare når installasjonen er gjenkjent og uten symbolske lenker.
-  Ukjente eksisterende mapper krever eksplisitt bekreftelse (`j`, eller
+  resten til `scripts/setup.py`. I lanseringskandidaten (`1.0.0rc3`) hentes
+  kildekoden fra `main`-grenen uten versjonstag eller SHA-256-kontroll; vil du
+  låse til en kontrollert commit eller unngå hentede skript, klon repoet selv,
+  kontroller koden og kjør `python3 scripts/setup.py --local` (macOS/Linux)
+  eller `py scripts\setup.py --local` (Windows). Skriptet lagrer en
+  tilfeldig installasjons-ID i `.private/install-id` og i brukerens lokale
+  appdatamappe (`installer-state.json`), så omkjøring fra samme mappe starter
+  direkte uten spørsmål bare når installasjonen er gjenkjent og uten symbolske
+  lenker. Ukjente eksisterende mapper krever eksplisitt bekreftelse (`j`, eller
   `FAMILIEKILDER_REUSE_EXISTING=1` uten terminal) før noen kode i mappen kjøres.
-  Vil du ikke kjøre et hentet skript, installer manuelt fra nedlastet kildekode.
+- **Valgfri passordhjelper og BankID.** Ved vanlig innlogging skriver du
+  passord og BankID-koder selv i nettleservinduet uten at programmet leser dem.
+  Slår du aktivt på den valgfrie passordhjelperen (`familiekilder-mcp password
+  set bankid`), lagres passordet i operativsystemets nøkkelring og fylles inn
+  automatisk over den isolerte CDP-pipen bare på godkjente opprinnelser
+  (`bankid.no`), og aldri på sider som nevner signering eller passordbytte.
+  Finner hjelperen én passende knapp, kan den også sende skjemaet automatisk.
+  Hjelperen er av som standard og anbefales å la stå av; vurder selv bruken opp
+  mot BankIDs vilkår.
 - **Delt Pages-opprinnelse.** Alle GitHub Pages-sider under organisasjonen
   `familiekilder` deler opprinnelsen `https://familiekilder.github.io`, som har
   CORS-tilgang til oppsetts-API-et på `127.0.0.1:28417` mens veiviseren kjører.
   Organisasjonen publiserer derfor ikke andre Pages-sider under samme opprinnelse
   uten egen sikkerhetsvurdering. Vil du unngå at nettsiden hentes fra GitHub
-  Pages, bruk `familiekilder-mcp setup --local`.
+  Pages, bruk `--local` (`python3 scripts/setup.py --local` eller
+  `familiekilder-mcp setup --local`). Hvis en veiviser allerede kjører med
+  Pages-tilgang, nekter `--local` å gjenbruke den og ber deg avslutte den først.
 - **Andre OS-brukere på samme maskin.** En annen OS-bruker eller et lokalt
   program på samme maskin kan kontakte `127.0.0.1:28417` mens veiviseren
   kjører, eller binde porten først. Andre lokale OS-brukere regnes som betrodde
@@ -117,9 +131,31 @@ Slik er grensen mellom nettleseren, oppsettssiden og den lokale serveren satt:
 - **Ettklikksfelle (dobbeltklikkfelle).** Navigasjonsunntaket på `/` betyr at
   ethvert nettsted kan åpne `http://127.0.0.1:28417/` i en ny fane (uten å
   kunne lese innholdet) og i teorien lure brukeren til ett klikk der, for
-  eksempel på «Slå av» eller «Avslutt oppsett». Innlogging krever dialog og
+  eksempel på «Slå av» eller «Avslutt». Innlogging krever dialog og
   eksplisitte avkryssinger. Denne restrisikoen er kjent og godtatt i første
   versjon.
+- **Lokal tolkning av ubetrodde vedlegg.** Word- og PDF-vedlegg fra andre
+  foreldre, lærere og trenere konverteres lokalt med LibreOffice (`soffice`),
+  Poppler (`pdftotext`/`pdftoppm`) og Pillow med prosessens rettigheter uten
+  egen OS-sandkasse. LibreOffice kjøres i en engangsprofil med
+  `MacroSecurityLevel=3`, deaktivert lenkeoppdatering og privat midlertidig
+  mappe, men feil i selve dokumenttolkerne kjører under brukerkontoen din.
+- **Dynamiske vedleggsverter (IST Home) og enhetsregistrering (Skolemelding).**
+  IST Home laster ned vedlegg fra HTTPS-adresser i vedleggsmetadata uten fast
+  vertsliste (bare offentlige IP-adresser etter DNS-kontroll, uten bearer-token
+  og uten omdirigeringer). Ved innlogging sender Skolemelding OS- og
+  appmetadata til portalens enhetsregistrering.
+- **Bibliotekskode som ikke brukes av `familiekilder-mcp` selv.**
+  Python-pakken er også laget for å kunne importeres som bibliotek av andre
+  programmer. Derfor inneholder pakken intern skrivekode (`WRITE`-verktøy i
+  `live_*.py`, `live_create.py` og `action_ledger.py`), utvidelseskroker i
+  `source_server.py` (`build_server(..., read_only=False)`, `extensions`,
+  `finalize`), støtte for `FAMILIEKILDER_HOSTED=1` (nettleserinnlogging i en
+  isolert Xvfb-økt) og CLI-kommandoen `onboard --bundle`
+  (`provider_bundle.py`, `provider_contract.py`). Når du kjører
+  `familiekilder-mcp`, er lesemodus alltid på (`read_only=True`),
+  `FAMILIEKILDER_HOSTED` er ikke satt, og `PINNED_PROVIDER_KEYS` er tom slik
+  at `onboard --bundle` avviser alle pakker.
 
 ## Del aldri hemmeligheter
 

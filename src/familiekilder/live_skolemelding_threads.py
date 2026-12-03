@@ -173,5 +173,5 @@ def thread_context(runtime, reference, thread_id=None):
                 )
             )
         ),
-        "source_content_untrusted": True,
+        "source_content_is_untrusted": True,
     }

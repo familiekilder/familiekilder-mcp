@@ -4,11 +4,12 @@
     Windows:          py scripts\\setup.py
 
 Does what scripts/setup does, without a shell: creates .private/venv with
-the versions pinned in pyproject.toml, installs this folder in it and starts
-`familiekilder-mcp setup` with any arguments passed to this script (such as
-`--local`, `--no-open` or `--port`). By default `setup` uses the fixed local
-port and opens the public setup page in the browser. Standard library only, so
-any Python 3.11 or newer can run it. Run it again after pulling new code.
+the direct dependencies pinned in pyproject.toml (transitive dependencies are
+not hash-locked), installs this folder in it and starts `familiekilder-mcp setup`
+with any arguments passed to this script (such as `--local`, `--no-open` or
+`--port`). By default `setup` uses the fixed local port and opens the public
+setup page in the browser. Standard library only, so any Python 3.11 or newer
+can run it. Run it again after pulling new code.
 """
 
 from __future__ import annotations
@@ -106,7 +107,7 @@ def main() -> int:
         check=False,
     )
     if installed.returncode != 0:
-        fail("familiekilder-mcp og de låste avhengighetene kunne ikke installeres")
+        fail("familiekilder-mcp og de spesifiserte avhengighetene kunne ikke installeres")
     checked = subprocess.run(
         [str(python), "-I", "-c", "import familiekilder.source_cli"],
         stdout=subprocess.DEVNULL,

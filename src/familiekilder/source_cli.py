@@ -137,7 +137,7 @@ def build_parser(
 
     before("password")
     password_help = (
-        "Profilens passord i systemets nøkkelring"
+        "Valgfritt: profilens passord i systemets nøkkelring"
         if program.allow_setup
         else "Profilens passord i macOS-nøkkelringen"
     )
@@ -178,10 +178,12 @@ def build_parser(
     _add_auth_arguments(auth, browser_choice=program.allow_setup)
 
     before("onboard")
-    onboard = sub.add_parser(
-        "onboard",
-        help="Verifiser og provisioner signerte providerprofiler",
+    onboard_help = (
+        "Internt biblioteksgrensesnitt: verifiser og provisioner signerte providerpakker (krever egne nøkler)"
+        if program.allow_setup
+        else "Verifiser og provisioner signerte providerprofiler"
     )
+    onboard = sub.add_parser("onboard", help=onboard_help)
     onboard.set_defaults(handler=_run_onboard_bundle)
     onboard_source = onboard.add_mutually_exclusive_group(required=True)
     extend("onboard", onboard, source=onboard_source)
@@ -197,53 +199,7 @@ def build_parser(
     _add_ist_auth_arguments(ist_auth)
 
     if program.allow_setup:
-        browser = sub.add_parser(
-            "browser",
-            help="Vis eller velg nettleseren innloggingene åpnes i",
-        )
-        browser.set_defaults(handler=_run_browser)
-        browser.add_argument(
-            "browser_choice",
-            nargs="?",
-            choices=("brave", "chrome", "edge", "auto"),
-            help="auto bruker den første installerte av Brave, Chrome og Edge",
-        )
-
-    if program.allow_setup:
-        doctor = sub.add_parser(
-            "doctor",
-            help="Forhåndssjekk av maskinen uten nettverksoppslag",
-            description=(
-                "Kontrollerer nettlesere, passordlagring, datamappen, AI-klientene og "
-                "tjenestene. Rapporten har ingen passord, tokens eller brukernavn og kan limes "
-                "inn i en feilmelding. Avslutter med 1 når noe som trengs for innlogging, mangler."
-            ),
-        )
-        doctor.set_defaults(handler=_run_doctor, create_root=False, load_config=False)
-        doctor.add_argument("--json", action="store_true", help="Skriv rapporten som JSON")
-
-    if program.allow_setup:
-        from . import setup_page
-
-        setup = sub.add_parser("setup", help="Åpne lokalt oppsett i nettleseren")
-        setup.set_defaults(handler=_run_setup)
-        setup.add_argument(
-            "--port",
-            type=int,
-            default=None,
-            help=(
-                f"Lokal port; standard er fast port {setup_page.SETUP_PORT} "
-                "(0 velger en ledig port)"
-            ),
-        )
-        setup.add_argument(
-            "--local",
-            action="store_true",
-            help="Åpne den lokale veiviseren direkte i stedet for den faste oppsettssiden",
-        )
-        setup.add_argument("--no-open", action="store_true", help="Vis adressen uten å åpne nettleseren")
-
-    if program.allow_setup:
+        _add_setup_commands(sub)
         _add_remote_commands(sub)
 
     for extension in extensions:
@@ -251,18 +207,64 @@ def build_parser(
     return parser
 
 
+def _add_setup_commands(sub: Any) -> None:
+    from . import setup_page
+
+    browser = sub.add_parser(
+        "browser",
+        help="Vis eller velg nettleseren innloggingene åpnes i",
+    )
+    browser.set_defaults(handler=_run_browser)
+    browser.add_argument(
+        "browser_choice",
+        nargs="?",
+        choices=("brave", "chrome", "edge", "auto"),
+        help="auto bruker den første installerte av Brave, Chrome og Edge",
+    )
+
+    doctor = sub.add_parser(
+        "doctor",
+        help="Forhåndssjekk av maskinen uten nettverksoppslag",
+        description=(
+            "Kontrollerer nettlesere, passordlagring, datamappen, AI-klientene og "
+            "tjenestene. Rapporten har ingen passord, tokens eller brukernavn og kan limes "
+            "inn i en feilmelding. Avslutter med 1 når noe som trengs for innlogging, mangler."
+        ),
+    )
+    doctor.set_defaults(handler=_run_doctor, create_root=False, load_config=False)
+    doctor.add_argument("--json", action="store_true", help="Skriv rapporten som JSON")
+
+    setup = sub.add_parser("setup", help="Åpne lokalt oppsett i nettleseren")
+    setup.set_defaults(handler=_run_setup)
+    setup.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help=(
+            f"Lokal port; standard er fast port {setup_page.SETUP_PORT} "
+            "(0 velger en ledig port)"
+        ),
+    )
+    setup.add_argument(
+        "--local",
+        action="store_true",
+        help="Åpne den lokale veiviseren direkte i stedet for den faste oppsettssiden",
+    )
+    setup.add_argument("--no-open", action="store_true", help="Vis adressen uten å åpne nettleseren")
+
+
 def _add_http_arguments(serve: argparse.ArgumentParser) -> None:
     serve.add_argument(
         "--http",
         action="store_true",
-        help="Server over HTTP (streamable HTTP) med innlogging foran, for en alltid-på-vert",
+        help="Prøveordning: server over HTTP (streamable HTTP) med innlogging foran",
     )
     serve.add_argument("--host", default="127.0.0.1", help="Adresse å lytte på med --http")
     serve.add_argument("--port", type=int, default=8080, help="Port med --http; standard 8080")
 
 
 def _add_remote_commands(sub: Any) -> None:
-    remote = sub.add_parser("remote", help="Alltid-på-vert: oppsett, flytting og tilganger")
+    remote = sub.add_parser("remote", help="Prøveordning: alltid-på-vert (oppsett, flytting og tilganger)")
     remote_commands = remote.add_subparsers(dest="remote_command", required=True)
     init = remote_commands.add_parser(
         "init", help="Lag eierkode og installasjons-ID for en egen vert (Docker)"
@@ -286,7 +288,7 @@ def _add_remote_commands(sub: Any) -> None:
     which.add_argument("--client", help="Bare denne appen (client_id fra «remote clients»)")
     revoke.set_defaults(handler=_run_remote_revoke)
 
-    deploy = sub.add_parser("deploy", help="Veiledet oppsett av en alltid-på-vert")
+    deploy = sub.add_parser("deploy", help="Prøveordning: veiledet oppsett av en alltid-på-vert")
     deploy_targets = deploy.add_subparsers(dest="deploy_target", required=True)
     fly = deploy_targets.add_parser("fly", help="Fly.io med flyctl (nøyaktig én maskin)")
     fly.add_argument("--app", help="Appnavn; standard familiekilder- og tilfeldige tegn")

@@ -2,166 +2,18 @@
 
 ## Ikke utgitt
 
-- README-en har fått avsnittet «Slik henger det sammen»: et diagram over flyten
-  fra assistenten via familiekilder-mcp til hver tjeneste, og tre korte steg om
-  innlogging, henting og hva som sendes til AI-leverandøren.
-- README-en er kortet kraftig ned: støttede tjenester og krav står først,
-  kodeagent-prompten og terminalkommandoen står samlet under «Kom i gang», ett
-  kort spørreeksempel peker videre til [prompter som virker](docs/oppskrifter.md),
-  begrensningene lenker til [alltid-på-oppsettet](docs/alltid-pa.md) på Fly.io,
-  og et kort avsnitt forklarer hvorfor prosjektet er åpen kildekode. Detaljene
-  er flyttet til [alltid-på-oppsettet](docs/alltid-pa.md),
-  [oppsettsveiledningen](docs/kom-i-gang.md),
-  [prompter som virker](docs/oppskrifter.md) og
-  [arkitekturen](docs/arkitektur.md).
-- I steg 2 viser veiviseren nå hvilke av Claude Desktop, Claude Code og
-  ChatGPT / Codex som er funnet på maskinen (grønn eller rød prikk), uten å
-  endre konfigurasjonen automatisk. På appene som er funnet, velger du selv
-  «Koble til» (eller «Oppdater kobling») og kan bruke «Fjern kobling» for å
-  fjerne MCP-koblingen igjen, også fra den faste oppsettssiden. Claude Code er
-  nytt og registreres i `~/.claude.json`, som `claude mcp add --scope user`.
-  `doctor` viser også Claude Code.
-- Ny fast oppsettsside på
-  `https://familiekilder.github.io/familiekilder-mcp/oppsett/` (publisert fra
-  `pages/` med GitHub Pages) og fast lokal port `28417` som standard for
-  `familiekilder-mcp setup`. Hele veiviseren kjører nå direkte på den faste
-  oppsettssiden og snakker med den lokale prosessen på `http://127.0.0.1:28417`.
-  Stopper prosessen, bytter samme fane sømløst til beskjeden som starter
-  oppsettet på nytt uten `pip`, og oppdager automatisk når prosessen svarer
-  igjen når lokal tilgang er gitt (grønn prikk både på oppsettssiden og i
-  terminalen, med knappen «Neste» inn til tjenestene, og beste-innsats
-  gjenbruk av den åpne fanen i stedet for nytt nettleservindu). Den lokale serveren gir fortsatt
-  hele veiviseren lokalt på `http://127.0.0.1:28417/` som reserve for Safari,
-  avslått lokal tilgang, `--local` og opptatt port.
-  - Nye valg og oppførsel i `setup`: `--local` åpner veiviseren direkte lokalt
-    og slår av CORS mot oppsettssiden på serveren; `--port N` krever valgt port
-    (feil og kode 1 hvis opptatt, og slår av CORS når porten ikke er `28417`);
-    `--port 0` velger ledig port og åpner lokalt. Uten `--port` prøves port
-    `28417` (med opptil ti sekunders gjentak på Windows og
-    `SO_EXCLUSIVEADDRUSE`), med automatisk fallback til ledig port og direkte
-    lokal åpning hvis porten er opptatt.
-  - Én kjørende veiviser per datamappe med lås (`setup`) og privat markør
-    (`.private/setup-server.json`): en ny `setup`-kommando gjenbruker en
-    kjørende veiviser av samme versjon og port, og varsler uten å drepe noen
-    prosess ved annen versjon eller annen port.
-  - Statusruten `GET /status` svarer `{"app": "familiekilder-mcp", "protocol": 2}`
-    med eksakt `Origin`-sjekk; `OPTIONS`, `POST /api/session` og `/api/*` gir
-    CORS utelukkende til `https://familiekilder.github.io` (med per-prosess
-    `X-Setup-Token`, uten credentials). `GET /` beholder det avgrensede
-    navigasjonsunntaket for direktelenken (med `Cross-Origin-Opener-Policy:
-    same-origin`). Eldre lokale veivisere (`protocol: 1`) får direktelenke til
-    lokal veiviser.
-  - Veiviseren viser nå datamappen i bunnteksten, skiller utløpt token (403 med
-    «Last siden på nytt») fra stoppet prosess (lenke til oppsettssiden på fast
-    port), og sluttsiden sier hvordan oppsettet åpnes igjen.
-  - Prøvd uten synlig vindu, med oppdiktet profil: Brave 156 og Chrome 157 på Mac,
-    Brave 158 på Ubuntu, og Edge 158 og Chrome 158 på Windows. Ikke prøvd ennå: den
-    synlige tillatelsesdialogen, Safari, Firefox og Edge på Mac, og bruk med ekte
-    innlogging på Windows og Linux. Se
-    [Kom tilbake til oppsettet](docs/kom-i-gang.md#kom-tilbake-til-oppsettet).
-- Gmail er fjernet. Serveren brukes med Claude eller ChatGPT, og begge har
-  allerede sin egen Gmail-tilkobling. Da trenger ikke serveren en til. Slå på
-  Gmail i assistenten i stedet, så kan den bruke e-posten sammen med
-  tjenestene her. Verktøyene `gmail_search`, `gmail_get_item` og
-  `gmail_read_attachment`, kommandoene `auth gmail …` og valget av Google-fil
-  i veiviseren er borte. Står Gmail i en lagret konfigurasjon, hoppes den over,
-  så serveren starter som før. Har du logget inn i Gmail, ligger filene
-  `gmail.json`, `gmail-client.json` og `gmail-traffic.json` igjen i
-  `.private/credentials`; de brukes ikke lenger, og du kan slette dem.
-  Tilgangen kan trekkes tilbake i Google-kontoen din.
-- Spond-innloggingen fortsetter nå av seg selv når du er logget inn i
-  nettleservinduet, både i veiviseren og med
-  `familiekilder-mcp auth spond browser-bootstrap`. Programmet ser bare etter
-  om innloggingen finnes, ikke på verdiene, før det leser den som før. Skjer det
-  ikke noe, trykker du «Jeg er logget inn» i veiviseren eller Enter i
-  terminalen. Meldingen med knappene blir nå stående synlig øverst i
-  veiviseren mens du logger inn, også når du har rullet ned til tjenesten.
-  Lukker du nettleservinduet før innloggingen er ferdig, sier veiviseren og
-  terminalen fra om det.
-- Hoopit kobles nå til med et personlig tilgangstoken og leses gjennom Hoopits
-  offisielle API, i stedet for å bruke Hoopit-appens innlogging. Lag tokenet på
-  https://id.hoopit.io/security/access-tokens/ med de tre boksene under «Dine»
-  avkrysset, og lim det inn i veiviseren eller med
-  `familiekilder-mcp auth hoopit token`. Tokenet kontrolleres hos Hoopit før det
-  lagres, og statusen sier fra når det er utløpt, trukket tilbake eller mangler
-  en tilgang. Hoopit-appens innlogging brukes ikke. API-et har ikke chatter, vedlegg,
-  varsler, kontaktgrupper eller skriving av kommentarer, så verktøyene for dette
-  er fjernet for Hoopit (`hoopit_list_chats`, `hoopit_get_chat`,
-  `hoopit_search_chat`, `hoopit_chat_replies`, `hoopit_chat_groups`,
-  `hoopit_chat_recipients`, `hoopit_reply_message`, `hoopit_reply_chat`,
-  `hoopit_send_message` og `hoopit_read_attachment`).
-  `hoopit_thread_context` tar nå `post_id`. Hoopits innebygde appoppsett er
-  fjernet fra pakken. Se [Hoopit](docs/hoopit-ingestion.md).
-
-- Den offentlige kontrollen (`Kontroller pakken`) kjører nå på Linux og
-  Windows ved hver push og pull request. macOS kjøres når workflowen startes
-  for hånd, fordi GitHub ofte ikke har ledige macOS-maskiner. Testene leser
-  tekstfiler som UTF-8 også på Windows, der de feilet før.
-- Oppsettet av alltid-på-verten på Fly.io leser og skriver tekst til og fra
-  `flyctl` som UTF-8 også på Windows. Før ble systemets tegnsett brukt, og
-  æøå i svarene fra Fly kunne bli feil. Testene feiler nå på alle systemer
-  når programmet leser eller skriver tekst uten å oppgi tegnsettet.
-- Innlogging kan nå også gjøres på Windows og Linux, og i Google Chrome og
-  Microsoft Edge i tillegg til Brave. Uten valg brukes den første installerte
-  av Brave, Chrome og Edge. Velg med `familiekilder-mcp browser`, med
-  `--browser` på `auth … browser-login` og `auth … browser-bootstrap`, eller
-  under «Nettleser for innlogging» i veiviseren. Mac med Brave virker som før.
-  Det nye er maskinelt testet: testene kjører på macOS, Windows og Linux og
-  starter hver nettleser mot en lokal testside. Det er ikke prøvd med ekte
-  innlogging ennå. Se [nettleseren](docs/kom-i-gang.md#nettleseren).
-- Innloggingen bruker bare en nettleser som er installert fra leverandøren, og
-  kontrollerer signaturen eller pakken før hver start. På Windows må den være
-  installert for alle brukere, under Program Files. På Linux må den komme fra
-  leverandørens egen .deb- eller .rpm-pakke; Snap, Flatpak og Chromium støttes
-  ikke, og innloggingen trenger et skrivebord med skjerm. Programmet styrer
-  nettleseren gjennom en privat forbindelse, aldri en nettverksport.
-- Lagrede passord bruker Legitimasjonsbehandling på Windows og Secret Service
-  (GNOME Keyring eller KWallet) på Linux. Uten nøkkelring er passordhjelperen
-  av, og du skriver passordet i nettleservinduet. Bare enhetstestet på Windows
-  og Linux.
-- Standard datarot er `%LOCALAPPDATA%\familiekilder-mcp` på Windows og
-  `~/.local/share/familiekilder-mcp` på Linux. På Windows får `.private` en
-  tilgangsliste bare for brukeren. Eierbindingen bruker `MachineGuid` på
-  Windows.
-- `scripts/setup.py` installerer og åpner veiviseren på macOS, Windows og
-  Linux (`py scripts\setup.py` på Windows). Veiviseren registrerer Claude
-  Desktop på riktig sted for hvert system.
-- Meldinger og hjelpetekster sier «datamaskinen» i stedet for «Macen».
-
-- Ny side med [prompter som virker](docs/oppskrifter.md), med promptene fra
-  README-en og noen flere. Del egne prompter under Discussions eller med en
-  pull request.
-- README-en forklarer at Spond, Vigilo, Hoopit, Skolemelding, IST Home og
-  Flyt ikke har et åpent API for foreldre, og at koblingene her er uoffisielle.
-  Pakken har fått søkeord (`keywords`) for MCP og hver tjeneste. En test
-  stopper en ny tjeneste i `sources.REGISTRY` som mangler i README-en, søkeordene
-  eller promptsiden.
-- README-en forklarer nå de to måtene å kjøre serveren på, på Macen eller på
-  din egen konto hos Fly.io, med en tabell over forskjellene og oppsett for
-  begge. Prisavsnittet i veiledningen er kontrollert på nytt.
-- `familiekilder-mcp deploy fly --word` bygger verten med LibreOffice, så den
-  kan lese Word-vedlegg, og gir maskinen 512 MB vekselminne (swap). Uten det
-  drepte Linux LibreOffice på en ekte 256 MB-maskin. Bildet blir omtrent 2,5
-  ganger så stort. Valget
-  huskes ikke; ruller du ut uten `--word`, forsvinner Word-støtten. Kommandoen
-  sier derfor ved hver utrulling om Word-vedlegg er på eller av. Word-lesing
-  er prøvd på ekte vert med et oppdiktet dokument: det virker, men tar 20–30
-  sekunder. Se
-  [Word-vedlegg på verten](docs/alltid-pa.md#word-vedlegg-på-verten).
-- LibreOffice legger nå sine midlertidige filer i vedleggets private
-  arbeidsmappe, ikke i systemets felles mappe for midlertidige filer.
-- Veiledningen sier også at Claude og ChatGPT på iPhone, en hel samtale i
-  Claude på nett, en planlagt skykjøring fra Claude Code og en planlagt
-  oppgave i ChatGPT er prøvd mot en ekte vert (18. november 2026).
-- Veiledningen for [alltid-på-oppsettet](docs/alltid-pa.md) sier nå at
-  ChatGPT på nett er prøvd mot en ekte vert (Pro-konto, 18. november 2026),
-  og at kommandoene for tilbakekalling på Fly trenger en maskin som er i
-  gang. Ingen kode er endret.
-- Internt: et program som bygger på pakken, kan legge til egne tjenester med
-  `sources.register`, og `Source` har fått feltene `listable`,
-  `write_permissions`, `session_file`, `auth_journal` og `read_lock_wait`.
-  Lister over tjenester i modulene leser nå registeret hver gang de brukes.
-  Se [tjenester utenfor pakken](docs/adding-a-service.md#tjenester-utenfor-pakken-internt-api).
+- Ny fast oppsettsside på `https://familiekilder.github.io/familiekilder-mcp/oppsett/` og fast lokal port `28417` for `familiekilder-mcp setup` (`--local` og `--port` for lokal reserve; se [Kom tilbake til oppsettet](docs/kom-i-gang.md#kom-tilbake-til-oppsettet)).
+- Veiviseren viser nå hvilke av Claude Desktop, Claude Code og ChatGPT / Codex som finnes på maskinen, med «Koble til» og «Koble fra» (inkludert støtte for Claude Code i `~/.claude.json`).
+- Gmail er fjernet; bruk assistentens egen Gmail-tilkobling i stedet. Eldre profiler med Gmail starter som før.
+- Spond-innloggingen fortsetter automatisk så snart du er logget inn i nettleservinduet, med «Jeg er logget inn» / Enter som reserve.
+- Hoopit bruker nå personlig tilgangstoken mot Hoopits offisielle API; gamle verktøy for chatter, vedlegg, varsler og skriving er fjernet for Hoopit ([Hoopit](docs/hoopit-ingestion.md)).
+- Støtte for Windows og Linux i tillegg til macOS, samt Google Chrome og Microsoft Edge i tillegg til Brave (maskinelt testet; ennå ikke prøvd med ekte innlogging på Windows/Linux, se [nettleseren](docs/kom-i-gang.md#nettleseren)).
+- Lagrede passord bruker nå Legitimasjonsbehandling på Windows og Secret Service på Linux (enhetstestet).
+- `familiekilder-mcp deploy fly --word` legger til LibreOffice og 512 MB swap for Word-vedlegg på egen Fly.io-vert ([alltid-på-oppsettet](docs/alltid-pa.md#word-vedlegg-på-verten)).
+- LibreOffice bruker nå vedleggets private arbeidsmappe for midlertidige filer.
+- Ny side med [prompter som virker](docs/oppskrifter.md).
+- Offentlig CI (`Kontroller pakken`) kjører på både Linux og Windows, og tekstfiler leses/skrives alltid med eksplisitt UTF-8-tegnsett.
+- Internt: støtte for eksterne tjenester via `sources.register` ([tjenester utenfor pakken](docs/adding-a-service.md#tjenester-utenfor-pakken-internt-api)).
 
 ## 1.0.0rc3
 

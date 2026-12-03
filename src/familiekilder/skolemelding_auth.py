@@ -15,7 +15,6 @@ the read-only collector.
 from __future__ import annotations
 
 from . import auth_lifecycle as lifecycle
-from .api_transport import ApiRequestNotSent
 
 import base64
 import hashlib
@@ -31,8 +30,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
-from .api_transport import ApiHTTPError, ApiTransport, ApiTransportError
-from .auth_common import base64url, is_plain_text, random_urlsafe, utc_iso
+from .api_transport import ApiTransport
+from .auth_common import (
+    RefreshFailurePolicy,
+    base64url,
+    is_plain_text,
+    random_urlsafe,
+    run_marker_backed_refresh,
+    token_rotated,
+    utc_iso,
+    validate_timestamp,
+)
 from .core import FamiliekilderError
 from .private_lock import private_source_lock
 from .private_state import (
@@ -1079,30 +1087,47 @@ def refresh_session(
 ) -> dict[str, Any]:
     """Rotate the portal tokens, blocking reuse after any ambiguous result."""
 
-    timestamp = time.time() if at is None else at
-    if (
-        isinstance(timestamp, bool)
-        or not isinstance(timestamp, (int, float))
-        or not math.isfinite(timestamp)
-        or timestamp <= 0
-    ):
-        raise SkolemeldingAuthError("Ugyldig tidspunkt for tokenfornyelse")
-    timestamp = float(timestamp)
+    timestamp = validate_timestamp(at, "Ugyldig tidspunkt for tokenfornyelse", SkolemeldingAuthError)
+    policy = RefreshFailurePolicy(
+        reauth_error=SkolemeldingReauthenticationRequired,
+        uncertain_error=SkolemeldingRefreshUncertain,
+        fatal_error=SkolemeldingFatalConfigurationError,
+        not_sent_message="Forespørselen ble ikke sendt; kan forsøkes ved neste runde",
+        fatal_message="Skolemelding-appregistreringen er avvist",
+        invalid_grant_message="Skolemelding-refresh-tokenet er avvist; logg inn på nytt",
+        uncertain_message="Skolemelding-fornyelsen må avklares; økten er satt på pause",
+        invalid_grant_codes=frozenset({"invalid_grant", "invalid_refresh_token"}),
+    )
     with private_source_lock(root, SOURCE):
         session = local_session_for_use(root)
         config = load_client_config(root)
         transaction_id = _random_urlsafe(secrets.token_bytes)
-        _mark_refresh_blocked(
-            root,
-            "refresh-in-flight",
-            at=timestamp,
-            transaction_id=transaction_id,
+        client = lifecycle.observe_transport(
+            root, SOURCE, transport or _default_transport(), at=timestamp, capture_response=False
         )
-        client = lifecycle.observe_transport(root, SOURCE, transport or _default_transport(), at=timestamp, capture_response=False)
-        response_saved = False
-        stage = "request"
-        try:
-            value = client.post_form(
+
+        def validate(value: Any) -> tuple[dict[str, Any], bool]:
+            tokens = _validated_portal_tokens(value)
+            if not hmac.compare_digest(session["userName"].encode(), tokens["userName"].encode()):
+                raise SkolemeldingReauthenticationRequired(
+                    "Skolemelding-refreshen byttet portalidentitet; logg inn på nytt"
+                )
+            rotated = token_rotated(session["refresh_token"], tokens["refresh_token"])
+            stored = _session_json(
+                tokens, session["device_unique_id"], at=timestamp, transaction_id=transaction_id
+            )
+            return stored, rotated
+
+        return run_marker_backed_refresh(
+            root=root,
+            source=SOURCE,
+            timestamp=timestamp,
+            transaction_id=transaction_id,
+            marker_path=refresh_block_path(root),
+            session_binding=_session_binding(session),
+            kept_response_fields=("access_token", "refresh_token", "userName", *lifecycle.TIME_FIELDS),
+            mark_blocked=_mark_refresh_blocked,
+            request_refresh=lambda: client.post_form(
                 PORTAL_TOKEN_ENDPOINT,
                 {
                     "grant_type": "refresh_token",
@@ -1111,90 +1136,12 @@ def refresh_session(
                     "app_version": config.app_version,
                     "username": session["userName"],
                 },
-            )
-            stage = "persist-response"
-            # Retain the returned token privately before validation or replacing
-            # the old session. A crash afterwards must not lose a rotated grant.
-            atomic_write_private_json(refresh_block_path(root), {
-                "reason": "refresh-response-received", "transaction_id": transaction_id,
-                "received_at": timestamp, "session_binding": _session_binding(session),
-                "response": {key: value[key] for key in ("access_token", "refresh_token", "userName", *lifecycle.TIME_FIELDS)
-                             if key in value} if isinstance(value, Mapping) else None,
-            })
-            response_saved = True
-            lifecycle.record(root, SOURCE, "response_saved", value=value, at=timestamp)
-            stage = "validate-response"
-            tokens = _validated_portal_tokens(value)
-            if not hmac.compare_digest(
-                session["userName"].encode(), tokens["userName"].encode()
-            ):
-                raise SkolemeldingReauthenticationRequired(
-                    "Skolemelding-refreshen byttet portalidentitet; logg inn på nytt"
-                )
-        except Exception as exc:
-            if isinstance(exc, SkolemeldingReauthenticationRequired):
-                raise
-            if isinstance(exc, ApiRequestNotSent):
-                remove_private_file(refresh_block_path(root))
-                raise SkolemeldingRefreshUncertain('Forespørselen ble ikke sendt; kan forsøkes ved neste runde') from None
-            oauth_error = _oauth_error(exc)
-            if oauth_error in _FATAL_OAUTH_ERRORS:
-                _mark_refresh_blocked(
-                    root, "fatal-client-configuration", at=timestamp
-                )
-                raise SkolemeldingFatalConfigurationError(
-                    "Skolemelding-appregistreringen er avvist"
-                ) from None
-            if oauth_error in {"invalid_grant", "invalid_refresh_token"}:
-                _mark_refresh_blocked(root, "invalid-grant", at=timestamp,
-                                      diagnostic={"stage": "request", "kind": "http",
-                                                  "http_status": getattr(exc, "status_code", 400)})
-                raise SkolemeldingReauthenticationRequired(
-                    "Skolemelding-refresh-tokenet er avvist; logg inn på nytt"
-                ) from None
-            if not response_saved:
-                diagnostic = {"stage": stage, "kind": "http" if isinstance(exc, ApiHTTPError)
-                              else "transport" if isinstance(exc, ApiTransportError) else "local"}
-                if isinstance(exc, ApiHTTPError):
-                    diagnostic["http_status"] = exc.status_code
-                _mark_refresh_blocked(root, "refresh-in-flight", at=timestamp,
-                                      transaction_id=transaction_id, diagnostic=diagnostic)
-            # Unknown is not invalid_grant. Retain the barrier against replay,
-            # but do not claim that a new login is known to be necessary.
-            raise SkolemeldingRefreshUncertain(
-                "Skolemelding-fornyelsen må avklares; økten er satt på pause"
-            ) from None
-        rotated = not hmac.compare_digest(
-            session["refresh_token"].encode(), tokens["refresh_token"].encode()
-        )
-        atomic_write_private_json(
-            session_path(root),
-            _session_json(
-                tokens,
-                session["device_unique_id"],
-                at=timestamp,
-                transaction_id=transaction_id,
             ),
+            commit_response=validate,
+            persist_session=lambda stored: atomic_write_private_json(session_path(root), stored),
+            extract_oauth_error=_oauth_error,
+            policy=policy,
         )
-        cleanup_pending = False
-        try:
-            remove_private_file(refresh_block_path(root))
-        except PrivateStateError:
-            cleanup_pending = True
-    result = {
-        "refreshed": True,
-        "refresh_token_rotated": rotated,
-        "refresh_marker_cleanup_pending": cleanup_pending,
-    }
-    expires_at = _session_json(
-        tokens,
-        session["device_unique_id"],
-        at=timestamp,
-        transaction_id=transaction_id,
-    ).get("access_expires_at")
-    if isinstance(expires_at, (int, float)):
-        result["expires_at"] = utc_iso(float(expires_at))
-    return result
 
 
 def auth_status(root: Path | str | None) -> dict[str, Any]:

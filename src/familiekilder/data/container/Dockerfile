@@ -1,6 +1,6 @@
 # Always-on host for familiekilder-mcp: MCP over HTTP behind the built-in OAuth.
 #
-# From a source checkout, in the familiekilder directory:
+# From the repository root:
 #   docker build -f src/familiekilder/data/container/Dockerfile -t familiekilder-mcp .
 # A released version from PyPI instead of the checkout:
 #   --build-arg FAMILIEKILDER_PACKAGE=familiekilder-mcp==VERSION

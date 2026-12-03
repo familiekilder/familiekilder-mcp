@@ -19,7 +19,13 @@ from typing import Any, Callable, Mapping
 
 from . import auth_lifecycle as lifecycle
 from .api_transport import ApiRequestNotSent
-from .auth_common import base64url, utc_iso
+from .auth_common import (
+    RefreshFailurePolicy,
+    base64url,
+    obtain_recoverable_refresh,
+    utc_iso,
+    validate_timestamp,
+)
 from .core import project_paths
 from .ist_oauth_protocol import (
     _T,
@@ -754,6 +760,74 @@ def _verify_context(client: OAuthTransport, access_token: str) -> None:
     raise OAuthContextNoAnswer("IST Home svarte ikke på kontekstkontrollen; økten ble ikke lagret")
 
 
+def _fetch_jwks(client: OAuthTransport, error_message: str) -> Mapping[str, Any]:
+    jwks = _safe_call(error_message, lambda: client.get_json(JWKS_URI))
+    if not isinstance(jwks, Mapping):
+        raise OAuthError("SkolID returnerte ugyldige signeringsnøkler")
+    return jwks
+
+
+def _verify_access_subject(
+    access_token: str,
+    jwks: Mapping[str, Any],
+    config: ClientConfig,
+    validation_time: float,
+    access_token_validator: AccessTokenValidator | None,
+    error_message: str,
+) -> str:
+    validator = access_token_validator or _pyjwt_access_token_validator
+    access_claims = _safe_call(
+        error_message,
+        lambda: validator(access_token, jwks, config, validation_time),
+    )
+    if not isinstance(access_claims, Mapping):
+        raise OAuthError(error_message)
+    access_claims = _validate_access_claims(access_claims, config=config, now=validation_time)
+    return _validated_subject(access_claims["sub"])
+
+
+def _exchange_authorization_code(
+    root: Path | str | None,
+    client: OAuthTransport,
+    transaction: LoginTransaction,
+    code: str,
+) -> dict[str, Any]:
+    token_value: Mapping[str, Any] | None = None
+    token_failed = False
+    fatal_configuration = False
+    try:
+        token_value = client.post_form(
+            TOKEN_ENDPOINT,
+            {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": transaction.config.redirect_uri,
+                "client_id": transaction.config.client_id,
+                "client_secret": transaction.config.client_secret,
+                "code_verifier": transaction.code_verifier,
+                "scope": transaction.config.scope,
+            },
+        )
+    except _OAuthHTTPError as exc:
+        fatal_configuration = exc.oauth_error in {
+            "invalid_client",
+            "unauthorized_client",
+            "invalid_scope",
+            "invalid_request",
+        }
+        token_failed = not fatal_configuration
+    except Exception:
+        token_failed = True
+    if fatal_configuration:
+        _mark_refresh_blocked(root, "fatal-client-configuration", at=time.time())
+        raise OAuthFatalConfigurationError(REGISTRATION_REJECTED)
+    if token_failed:
+        raise OAuthError("Tokenutvekslingen fikk et ukjent resultat; start ny innlogging")
+    if not isinstance(token_value, Mapping):
+        raise OAuthError("SkolID returnerte en ugyldig tokenrespons")
+    return _validated_token_response(token_value, transaction.config)
+
+
 @_credential_mutation
 @lifecycle.operation("ist-home", "login")
 def login_with_callback(
@@ -785,59 +859,13 @@ def login_with_callback(
     try:
         code = _consume_callback(transaction, callback_url, now=now)
     except OAuthFatalConfigurationError:
-        _mark_refresh_blocked(
-            root,
-            "fatal-client-configuration",
-            at=time.time(),
-        )
+        _mark_refresh_blocked(root, "fatal-client-configuration", at=time.time())
         raise
-    client = transport or UrllibOAuthTransport()
-    client = lifecycle.observe_transport(root, "ist-home", client, at=wall_time)
-    token_value: Mapping[str, Any] | None = None
-    token_failed = False
-    fatal_configuration = False
-    try:
-        token_value = client.post_form(
-            TOKEN_ENDPOINT,
-            {
-                "grant_type": "authorization_code",
-                "code": code,
-                "redirect_uri": transaction.config.redirect_uri,
-                "client_id": transaction.config.client_id,
-                "client_secret": transaction.config.client_secret,
-                "code_verifier": transaction.code_verifier,
-                "scope": transaction.config.scope,
-            },
-        )
-    except _OAuthHTTPError as exc:
-        fatal_configuration = exc.oauth_error in {
-            "invalid_client",
-            "unauthorized_client",
-            "invalid_scope",
-            "invalid_request",
-        }
-        token_failed = not fatal_configuration
-    except Exception:
-        token_failed = True
-    if fatal_configuration:
-        _mark_refresh_blocked(
-            root,
-            "fatal-client-configuration",
-            at=time.time(),
-        )
-        raise OAuthFatalConfigurationError(REGISTRATION_REJECTED)
-    if token_failed:
-        raise OAuthError("Tokenutvekslingen fikk et ukjent resultat; start ny innlogging")
-    if not isinstance(token_value, Mapping):
-        raise OAuthError("SkolID returnerte en ugyldig tokenrespons")
-    tokens = _validated_token_response(token_value, transaction.config)
-
-    jwks = _safe_call(
-        "SkolID-nøklene kunne ikke hentes; økten ble ikke lagret",
-        lambda: client.get_json(JWKS_URI),
+    client = lifecycle.observe_transport(
+        root, "ist-home", transport or UrllibOAuthTransport(), at=wall_time
     )
-    if not isinstance(jwks, Mapping):
-        raise OAuthError("SkolID returnerte ugyldige signeringsnøkler")
+    tokens = _exchange_authorization_code(root, client, transaction, code)
+    jwks = _fetch_jwks(client, "SkolID-nøklene kunne ikke hentes; økten ble ikke lagret")
     validation_time = time.time() if wall_time is None else wall_time
     if not isinstance(validation_time, (int, float)) or not math.isfinite(validation_time):
         raise OAuthError("Ugyldig tidspunkt for tokenvalidering")
@@ -845,67 +873,43 @@ def login_with_callback(
     claims = _safe_call(
         "ID-tokenet kunne ikke verifiseres; økten ble ikke lagret",
         lambda: validator(
-            tokens["id_token"],
-            jwks,
-            transaction.config,
-            transaction.nonce,
-            float(validation_time),
+            tokens["id_token"], jwks, transaction.config, transaction.nonce, float(validation_time)
         ),
     )
     if not isinstance(claims, Mapping):
         raise OAuthError("ID-tokenet kunne ikke verifiseres; økten ble ikke lagret")
     claims = _validate_id_claims(
-        claims,
-        client_id=transaction.config.client_id,
-        nonce=transaction.nonce,
-        now=float(validation_time),
+        claims, client_id=transaction.config.client_id, nonce=transaction.nonce, now=float(validation_time)
     )
-
     id_subject = _validated_subject(claims["sub"])
-    access_validator = access_token_validator or _pyjwt_access_token_validator
-    access_claims = _safe_call(
+    access_subject = _verify_access_subject(
+        tokens["access_token"],
+        jwks,
+        transaction.config,
+        float(validation_time),
+        access_token_validator,
         "Access-tokenet kunne ikke verifiseres; økten ble ikke lagret",
-        lambda: access_validator(
-            tokens["access_token"], jwks, transaction.config, float(validation_time)
-        ),
     )
-    if not isinstance(access_claims, Mapping):
-        raise OAuthError("Access-tokenet kunne ikke verifiseres; økten ble ikke lagret")
-    access_claims = _validate_access_claims(
-        access_claims,
-        config=transaction.config,
-        now=float(validation_time),
-    )
-    access_subject = _validated_subject(access_claims["sub"])
     if not hmac.compare_digest(access_subject.encode("utf-8"), id_subject.encode("utf-8")):
         raise OAuthError("ID-tokenet og access-tokenet tilhører ikke samme bruker")
 
     _verify_userinfo_and_context(client, tokens["access_token"], id_subject)
 
     _marker_reason, _marker_transaction, recovery_fingerprint = _refresh_block_state(root)
-    session = _session_json(
-        tokens,
-        transaction.config,
-        float(validation_time),
-        id_subject,
-    )
+    session = _session_json(tokens, transaction.config, float(validation_time), id_subject)
     if recovery_fingerprint is not None:
         session[REFRESH_RECOVERY_MARKER_FIELD] = recovery_fingerprint
     try:
         _atomic_write_json(session_path(root), session, overwrite=True)
     except OSError:
         raise OAuthError("Den verifiserte IST Home-økten kunne ikke lagres") from None
-    marker_cleared = _finish_refresh_marker(
-        root,
-        at=float(validation_time),
-    )
+    marker_cleared = _finish_refresh_marker(root, at=float(validation_time))
     recovery_metadata_cleared = (
         _discard_recovery_fingerprint(root, session) if marker_cleared else True
     )
-    expires_at = float(validation_time) + float(tokens["expires_in"])
-    result = {
+    result: dict[str, Any] = {
         "authenticated": True,
-        "expires_at": utc_iso(expires_at),
+        "expires_at": utc_iso(float(validation_time) + float(tokens["expires_in"])),
         "id_token_verified": True,
         "access_token_verified": True,
         "userinfo_verified": True,
@@ -1145,13 +1149,7 @@ def refresh_session(
     access_token_validator: AccessTokenValidator | None = None,
     at: float | None = None,
 ) -> dict[str, Any]:
-    """Refresh once, fully validate, then atomically replace the local session.
-
-    A non-secret marker is written before the network request.  If the process
-    loses the result, the provider rejects the grant, or post-response
-    verification fails, future automatic refresh attempts remain blocked until
-    an explicit successful login/import replaces the grant.
-    """
+    """Refresh once, fully validate, then atomically replace the local session."""
 
     _reap_session_temporaries(root)
     block_reason, block_transaction, block_fingerprint = _refresh_block_state(root)
@@ -1183,117 +1181,55 @@ def refresh_session(
         raise OAuthReauthenticationRequired(
             "Legacy-økten mangler verifisert brukerbinding; importer økten eller logg inn på nytt"
         )
-    validation_time = time.time() if at is None else at
-    if (
-        not isinstance(validation_time, (int, float))
-        or not math.isfinite(validation_time)
-        or validation_time <= 0
-    ):
-        raise OAuthError("Ugyldig tidspunkt for tokenfornyelse")
-    validation_time = float(validation_time)
-    requested_at = validation_time
-
-    if saved is not None:
-        token_value = saved['response']
-        validation_time = lifecycle.recovery_validation_time(
-            token_value, saved['received_at'], requested_at
-        )
-        refresh_transaction_id = block_transaction
-        client = lifecycle.observe_transport(
-            root,
-            'ist-home',
-            transport or UrllibOAuthTransport(),
-            at=validation_time,
-            capture_response=False,
-        )
-        lifecycle.record(
-            root, 'ist-home', 'response_recovered', at=time.time() if at is None else at
-        )
-    else:
-        # Mark before the request: a refresh token may rotate even if the client
-        # times out, is interrupted, or crashes before receiving/persisting it.
-        refresh_transaction_id = _new_refresh_transaction_id()
-        _mark_refresh_blocked(
-            root,
-            "refresh-in-flight",
-            at=validation_time,
-            transaction_id=refresh_transaction_id,
-        )
-        client = lifecycle.observe_transport(
-            root,
-            'ist-home',
-            transport or UrllibOAuthTransport(),
-            at=validation_time,
-            capture_response=False,
-        )
-        token_value: Mapping[str, Any] | None = None
-        rejected_error: str | None = None
-        request_failed = False
-        try:
-            token_value = client.post_form(
-                TOKEN_ENDPOINT,
-                {
-                    "grant_type": "refresh_token",
-                    "refresh_token": str(session["refresh_token"]),
-                    "client_id": config.client_id,
-                    "client_secret": config.client_secret,
-                    "scope": config.scope,
-                },
-            )
-        except ApiRequestNotSent:
-            _clear_refresh_block(root)
-            raise OAuthRefreshUncertain(
-                'Fornyelsesforespørselen ble ikke sendt; kan forsøkes ved neste runde'
-            ) from None
-        except _OAuthHTTPError as exc:
-            rejected_error = exc.oauth_error
-        except Exception:
-            request_failed = True
-
-        if rejected_error in {
-            "invalid_client",
-            "unauthorized_client",
-            "invalid_scope",
-            "invalid_request",
-        }:
-            _mark_refresh_blocked(
-                root,
-                "fatal-client-configuration",
-                at=validation_time,
-            )
-            raise OAuthFatalConfigurationError(REGISTRATION_REJECTED)
-        if rejected_error == 'invalid_grant':
-            _mark_refresh_blocked(root, 'invalid-grant', at=validation_time)
-            raise OAuthReauthenticationRequired('IST-refresh-tokenet er avvist')
-        if rejected_error is not None or request_failed:
-            raise OAuthRefreshUncertain(
-                "Tokenfornyelsen har ukjent utfall; ikke gjenta forespørselen"
-            )
-        if not isinstance(token_value, Mapping):
-            raise OAuthReauthenticationRequired(
-                "Tokenfornyelsen returnerte ugyldige data; start ny innlogging"
-            )
-
-        # nbf/iat may be later than the request's start. Validate against the
-        # receipt time, not against the clock from before the token was issued.
-        validation_time = time.time() if at is None else float(at)
-        lifecycle.save_response(
-            root, 'ist-home', session, refresh_transaction_id, token_value, at=validation_time
-        )
-
+    requested_at = validate_timestamp(at, "Ugyldig tidspunkt for tokenfornyelse", OAuthError)
+    policy = RefreshFailurePolicy(
+        reauth_error=OAuthReauthenticationRequired,
+        uncertain_error=OAuthRefreshUncertain,
+        fatal_error=OAuthFatalConfigurationError,
+        not_sent_message="Fornyelsesforespørselen ble ikke sendt; kan forsøkes ved neste runde",
+        fatal_message=REGISTRATION_REJECTED,
+        invalid_grant_message="IST-refresh-tokenet er avvist",
+        uncertain_message="Tokenfornyelsen har ukjent utfall; ikke gjenta forespørselen",
+    )
+    obtained = obtain_recoverable_refresh(
+        root=root,
+        source="ist-home",
+        session=session,
+        saved=saved,
+        old_transaction=block_transaction,
+        requested_at=requested_at,
+        at=at,
+        new_transaction_id=_new_refresh_transaction_id,
+        mark_blocked=_mark_refresh_blocked,
+        clear_marker=lambda: _clear_refresh_block(root),
+        build_transport=lambda: transport or UrllibOAuthTransport(),
+        send_refresh=lambda client: client.post_form(
+            TOKEN_ENDPOINT,
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": str(session["refresh_token"]),
+                "client_id": config.client_id,
+                "client_secret": config.client_secret,
+                "scope": config.scope,
+            },
+        ),
+        extract_oauth_error=lambda exc: exc.oauth_error if isinstance(exc, _OAuthHTTPError) else None,
+        policy=policy,
+        invalid_mapping_message="Tokenfornyelsen returnerte ugyldige data; start ny innlogging",
+    )
     validator = access_token_validator or _pyjwt_access_token_validator
     try:
         result = _complete_refresh(
             root,
             session,
             config,
-            token_value,
-            client,
+            obtained.response,
+            obtained.client,
             validator,
-            validation_time,
+            obtained.validation_time,
             expected_subject,
-            refresh_transaction_id,
-            verify_remote=saved is None or requested_at <= saved['received_at'] + 60,
+            obtained.transaction_id,
+            verify_remote=obtained.verify_remote,
         )
         lifecycle.clear_response(root, 'ist-home')
         if (
@@ -1312,35 +1248,13 @@ def refresh_session(
         ) from None
 
 
-@_credential_mutation
-@lifecycle.operation("ist-home", "import")
-def import_session(
+def _check_existing_for_import(
     root: Path | str | None,
-    payload: str | bytes | Mapping[str, Any],
+    session: Mapping[str, Any],
+    config: ClientConfig,
     *,
-    transport: OAuthTransport | None = None,
-    access_token_validator: AccessTokenValidator | None = None,
-    at: float | None = None,
-    replace_existing: bool = False,
-) -> dict[str, Any]:
-    """Remotely verify and atomically import a legacy flat session.
-
-    The access token must pass pinned RS256/JWKS, issuer, ``miniforum`` audience,
-    client-ID, scope and expiry validation.  ``userinfo`` and a minimal
-    ``getContext`` call must also succeed before any private file is changed.
-    """
-
-    if not consent_status(root)["current"]:
-        raise OAuthError("Eksplisitt samtykke må registreres før en IST Home-økt importeres")
-    _reap_session_temporaries(root)
-    value = _mapping_from_payload(payload)
-    session, config = _parse_session(value)
-    config_path = client_config_path(root)
-    if config_path.exists():
-        existing_config = load_client_config(root)
-        if not _same_client_config(existing_config, config):
-            raise OAuthError("IST Home-øktens klientkonfigurasjon samsvarer ikke")
-
+    replace_existing: bool,
+) -> tuple[dict[str, Any] | None, str | None]:
     target = session_path(root)
     current: dict[str, Any] | None = None
     existing_reason: str | None = None
@@ -1369,15 +1283,11 @@ def import_session(
             raise OAuthError(
                 "En lokal IST Home-økt finnes allerede; bekreft uttrykkelig at den skal erstattes"
             )
-
     block_reason, block_transaction, block_fingerprint = _refresh_block_state(root)
     block_is_active = block_reason is not None and (
         current is None
         or not _session_completes_refresh_marker(
-            current,
-            block_reason,
-            block_transaction,
-            block_fingerprint,
+            current, block_reason, block_transaction, block_fingerprint
         )
     )
     if (
@@ -1392,26 +1302,48 @@ def import_session(
             "Den importerte økten gjenbruker en refresh-grant med ukjent resultat; "
             "logg inn på nytt eller importer en faktisk ny grant"
         )
+    return current, existing_reason
 
+
+@_credential_mutation
+@lifecycle.operation("ist-home", "import")
+def import_session(
+    root: Path | str | None,
+    payload: str | bytes | Mapping[str, Any],
+    *,
+    transport: OAuthTransport | None = None,
+    access_token_validator: AccessTokenValidator | None = None,
+    at: float | None = None,
+    replace_existing: bool = False,
+) -> dict[str, Any]:
+    """Remotely verify and atomically import a legacy flat session."""
+
+    if not consent_status(root)["current"]:
+        raise OAuthError("Eksplisitt samtykke må registreres før en IST Home-økt importeres")
+    _reap_session_temporaries(root)
+    value = _mapping_from_payload(payload)
+    session, config = _parse_session(value)
+    config_path = client_config_path(root)
+    if config_path.exists():
+        if not _same_client_config(load_client_config(root), config):
+            raise OAuthError("IST Home-øktens klientkonfigurasjon samsvarer ikke")
+
+    current, existing_reason = _check_existing_for_import(
+        root, session, config, replace_existing=replace_existing
+    )
     validation_time = time.time() if at is None else at
     if not isinstance(validation_time, (int, float)) or not math.isfinite(validation_time):
         raise OAuthError("Ugyldig tidspunkt for sesjonsimport")
     client = transport or UrllibOAuthTransport()
-    jwks = _safe_call(
-        "SkolID-nøklene kunne ikke hentes; økten ble ikke importert",
-        lambda: client.get_json(JWKS_URI),
-    )
-    if not isinstance(jwks, Mapping):
-        raise OAuthError("SkolID returnerte ugyldige signeringsnøkler")
-    validator = access_token_validator or _pyjwt_access_token_validator
-    claims = _safe_call(
+    jwks = _fetch_jwks(client, "SkolID-nøklene kunne ikke hentes; økten ble ikke importert")
+    verified_subject = _verify_access_subject(
+        str(session["access_token"]),
+        jwks,
+        config,
+        float(validation_time),
+        access_token_validator,
         "Access-tokenet kunne ikke verifiseres; økten ble ikke importert",
-        lambda: validator(str(session["access_token"]), jwks, config, float(validation_time)),
     )
-    if not isinstance(claims, Mapping):
-        raise OAuthError("Access-tokenet kunne ikke verifiseres; økten ble ikke importert")
-    claims = _validate_access_claims(claims, config=config, now=float(validation_time))
-    verified_subject = _validated_subject(claims["sub"])
     _verify_userinfo_and_context(client, str(session["access_token"]), verified_subject)
 
     if existing_reason == "newer-local-session" and current is not None:
@@ -1421,11 +1353,7 @@ def import_session(
             minimum=1,
             maximum=10**11,
         )
-        return {
-            "stored": False,
-            "reason": existing_reason,
-            "expires_at": utc_iso(expiry),
-        }
+        return {"stored": False, "reason": existing_reason, "expires_at": utc_iso(expiry)}
 
     if existing_reason == "same-local-session" and current is not None:
         current_subject = current.get("subject")
@@ -1444,11 +1372,8 @@ def import_session(
 
     if not config_path.exists():
         _atomic_write_json(config_path, config.as_private_json(), overwrite=False)
-    _atomic_write_json(target, verified_session, overwrite=True)
-    marker_cleared = _finish_refresh_marker(
-        root,
-        at=float(validation_time),
-    )
+    _atomic_write_json(session_path(root), verified_session, overwrite=True)
+    marker_cleared = _finish_refresh_marker(root, at=float(validation_time))
     recovery_metadata_cleared = (
         _discard_recovery_fingerprint(root, verified_session) if marker_cleared else True
     )
@@ -1458,7 +1383,7 @@ def import_session(
         minimum=1,
         maximum=10**11,
     )
-    result = {
+    result: dict[str, Any] = {
         "stored": existing_reason != "same-local-session",
         **({"reason": existing_reason} if existing_reason is not None else {}),
         "expires_at": utc_iso(expiry),

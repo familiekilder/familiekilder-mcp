@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .api_transport import ApiHTTPError, ApiTransport, ApiTransportError
-from .auth_common import is_plain_text, utc_iso
+from .auth_common import clear_refresh_marker, is_plain_text, token_rotated, utc_iso
 from .core import FamiliekilderError
 from .private_lock import private_source_lock
 from .private_state import (
@@ -881,6 +881,96 @@ def _rotated_tokens(value: Any) -> dict[str, Any]:
     }
 
 
+def _send_spond_refresh(
+    root: Path | str | None,
+    config: ClientConfig,
+    session: Mapping[str, Any],
+    *,
+    transport: AuthTransport | None,
+    current: float,
+    before_request: Callable[[], None] | None,
+    pacing_clock: Callable[[], float],
+    sleep: Callable[[float], None],
+    minimum_interval: float,
+) -> tuple[Any, str]:
+    assert_network_allowed(root, at=current)
+    if before_request is not None:
+        before_request()
+    else:
+        pace_network_request(
+            root,
+            clock=pacing_clock,
+            sleep=sleep,
+            minimum_interval=minimum_interval,
+        )
+    transaction_id = _transaction_id()
+    _write_refresh_marker(root, "refresh-in-flight", at=current, transaction_id=transaction_id)
+    client = lifecycle.observe_transport(
+        root, SOURCE, transport or _default_transport(config), at=current, capture_response=False
+    )
+    try:
+        response = client.post_json(
+            f"{config.api_root}/auth2/login/refresh",
+            {"value": str(session["refresh_token"])},
+        )
+    except ApiRequestNotSent:
+        remove_private_file(refresh_block_path(root))
+        raise SourceUnavailable("Spond-fornyelsen ble ikke sendt; prøv ved neste runde") from None
+    except ApiHTTPError as exc:
+        if exc.status_code == 429:
+            record_cooldown(root, 429, retry_after_seconds=exc.retry_after_seconds, at=current)
+            clear_refresh_marker(refresh_block_path(root))
+            raise SpondCooldownActive("Spond avviste videre trafikk midlertidig") from None
+        if 500 <= exc.status_code <= 599:
+            record_cooldown(root, exc.status_code, at=current)
+            raise SpondReauthenticationRequired("Spond-refresh fikk et ukjent resultat") from None
+        _write_refresh_marker(root, "refresh-rejected", at=current)
+        raise SpondReauthenticationRequired("Spond-refresh-tokenet ble avvist") from None
+    except (ApiTransportError, OSError):
+        # Preserve the in-flight marker for the rotating grant and avoid adding more traffic.
+        record_cooldown(root, 503, at=current)
+        raise SpondReauthenticationRequired("Spond-refresh fikk et ukjent resultat") from None
+    lifecycle.save_response(root, SOURCE, session, transaction_id, response, at=current)
+    return response, transaction_id
+
+
+def _commit_spond_refresh(
+    root: Path | str | None,
+    session: Mapping[str, Any],
+    response: Any,
+    *,
+    transaction_id: str,
+    current: float,
+) -> tuple[dict[str, Any], bool, bool]:
+    try:
+        tokens = _rotated_tokens(response)
+    except SpondAuthError:
+        raise SpondReauthenticationRequired("Spond-refresh returnerte ugyldige data") from None
+    if (
+        tokens["access_expires_at"] <= current + REFRESH_SKEW_SECONDS
+        or tokens["refresh_expires_at"] <= current + REFRESH_SKEW_SECONDS
+    ):
+        raise SpondReauthenticationRequired("Spond-refresh returnerte allerede utløpte token")
+    if tokens["refresh_expires_at"] < tokens["access_expires_at"]:
+        raise SpondReauthenticationRequired("Spond-refresh returnerte inkonsistente utløpstider")
+    value = {**tokens, "session_transaction_id": transaction_id, "updated_at": current}
+    profile_binding_preserved = False
+    if isinstance(session.get("profile_id"), str):
+        value["profile_id"] = session["profile_id"]
+        if isinstance(session.get("verified_at"), (int, float)):
+            value["verified_at"] = session["verified_at"]
+            profile_binding_preserved = True
+    try:
+        atomic_write_private_json(session_path(root), value)
+    except PrivateStateError:
+        raise SpondReauthenticationRequired(
+            "Den roterte Spond-økten kunne ikke lagres sikkert"
+        ) from None
+    lifecycle.clear_response(root, SOURCE)
+    cleanup_pending = clear_refresh_marker(refresh_block_path(root))
+    return tokens, profile_binding_preserved, cleanup_pending
+
+
 @lifecycle.operation('spond', 'refresh')
 def refresh_session(
     root: Path | str | None,
@@ -898,134 +988,51 @@ def refresh_session(
     with private_source_lock(root, SOURCE):
         config = load_client_config(root)
         session = _read_session(root)
-        session['api_root'] = config.api_root
-        session['app_version'] = config.app_version
-        session['attachment_hosts'] = list(config.attachment_hosts)
+        session["api_root"] = config.api_root
+        session["app_version"] = config.app_version
+        session["attachment_hosts"] = list(config.attachment_hosts)
         marker = _read_refresh_marker(root) or {}
-        saved = lifecycle.saved_response(root, SOURCE, session, marker.get('transaction_id')) if marker.get('reason') == 'refresh-in-flight' else None
+        saved = (
+            lifecycle.saved_response(root, SOURCE, session, marker.get("transaction_id"))
+            if marker.get("reason") == "refresh-in-flight"
+            else None
+        )
         if saved is None:
             session = local_session_for_use(root, at=current)
         requested_at = current
         if saved is not None:
-            response = saved['response']
-            transaction_id = marker['transaction_id']
-            current = saved['received_at']
-            lifecycle.record(root, SOURCE, 'response_recovered', at=requested_at)
+            response = saved["response"]
+            transaction_id = marker["transaction_id"]
+            current = saved["received_at"]
+            lifecycle.record(root, SOURCE, "response_recovered", at=requested_at)
         else:
-            assert_network_allowed(root, at=current)
-            if before_request is not None:
-                before_request()
-            else:
-                pace_network_request(
-                    root,
-                    clock=pacing_clock,
-                    sleep=sleep,
-                    minimum_interval=minimum_interval,
-                )
-            transaction_id = _transaction_id()
-            _write_refresh_marker(
+            response, transaction_id = _send_spond_refresh(
                 root,
-                "refresh-in-flight",
-                at=current,
-                transaction_id=transaction_id,
+                config,
+                session,
+                transport=transport,
+                current=current,
+                before_request=before_request,
+                pacing_clock=pacing_clock,
+                sleep=sleep,
+                minimum_interval=minimum_interval,
             )
-            client = lifecycle.observe_transport(root, SOURCE, transport or _default_transport(config), at=current, capture_response=False)
-            try:
-                response = client.post_json(
-                    f"{config.api_root}/auth2/login/refresh",
-                    {"value": str(session["refresh_token"])},
-                )
-            except ApiRequestNotSent:
-                remove_private_file(refresh_block_path(root))
-                raise SourceUnavailable('Spond-fornyelsen ble ikke sendt; prøv ved neste runde') from None
-            except ApiHTTPError as exc:
-                if exc.status_code == 429:
-                    record_cooldown(
-                        root,
-                        429,
-                        retry_after_seconds=exc.retry_after_seconds,
-                        at=current,
-                    )
-                    try:
-                        remove_private_file(refresh_block_path(root))
-                    except PrivateStateError:
-                        pass
-                    raise SpondCooldownActive(
-                        "Spond avviste videre trafikk midlertidig"
-                    ) from None
-                if 500 <= exc.status_code <= 599:
-                    record_cooldown(root, exc.status_code, at=current)
-                    raise SpondReauthenticationRequired(
-                        "Spond-refresh fikk et ukjent resultat"
-                    ) from None
-                _write_refresh_marker(root, "refresh-rejected", at=current)
-                raise SpondReauthenticationRequired("Spond-refresh-tokenet ble avvist") from None
-            except (ApiTransportError, OSError):
-                # The request may or may not have reached the provider.  Preserve
-                # the in-flight marker for the rotating grant and also prevent a
-                # new process from immediately adding more traffic.
-                record_cooldown(root, 503, at=current)
-                raise SpondReauthenticationRequired(
-                    "Spond-refresh fikk et ukjent resultat"
-                ) from None
-            lifecycle.save_response(root, SOURCE, session, transaction_id, response, at=current)
-        try:
-            tokens = _rotated_tokens(response)
-        except SpondAuthError:
-            # Keep the in-flight marker: the server may already have consumed
-            # the rotating token even though its response was unusable.
-            raise SpondReauthenticationRequired(
-                "Spond-refresh returnerte ugyldige data"
-            ) from None
-        if (
-            tokens["access_expires_at"] <= current + REFRESH_SKEW_SECONDS
-            or tokens["refresh_expires_at"] <= current + REFRESH_SKEW_SECONDS
-        ):
-            # Never commit a rotated pair that would cause an immediate second
-            # refresh.  The in-flight marker remains because the old rotating
-            # grant may already have been consumed.
-            raise SpondReauthenticationRequired(
-                "Spond-refresh returnerte allerede utløpte token"
-            )
-        if tokens["refresh_expires_at"] < tokens["access_expires_at"]:
-            raise SpondReauthenticationRequired(
-                "Spond-refresh returnerte inkonsistente utløpstider"
-            )
-        value = {
-            **tokens,
-            "session_transaction_id": transaction_id,
-            "updated_at": current,
-        }
-        profile_binding_preserved = False
-        if isinstance(session.get("profile_id"), str):
-            value["profile_id"] = session["profile_id"]
-            if isinstance(session.get("verified_at"), (int, float)):
-                # A successful rotation continues the already profile-probed
-                # grant lineage; dropping this binding would make the offline
-                # status reads falsely demand a destructive re-import.
-                value["verified_at"] = session["verified_at"]
-                profile_binding_preserved = True
-        try:
-            atomic_write_private_json(session_path(root), value)
-        except PrivateStateError:
-            raise SpondReauthenticationRequired(
-                "Den roterte Spond-økten kunne ikke lagres sikkert"
-            ) from None
-        lifecycle.clear_response(root, SOURCE)
-        cleanup_pending = False
-        try:
-            remove_private_file(refresh_block_path(root))
-        except PrivateStateError:
-            cleanup_pending = True
-    if saved is not None and tokens['access_expires_at'] <= requested_at + REFRESH_SKEW_SECONDS:
-        return refresh_session(root, transport=transport, at=requested_at, before_request=before_request,
-                               pacing_clock=pacing_clock, sleep=sleep, minimum_interval=minimum_interval)
+        tokens, profile_binding_preserved, cleanup_pending = _commit_spond_refresh(
+            root, session, response, transaction_id=transaction_id, current=current
+        )
+    if saved is not None and tokens["access_expires_at"] <= requested_at + REFRESH_SKEW_SECONDS:
+        return refresh_session(
+            root,
+            transport=transport,
+            at=requested_at,
+            before_request=before_request,
+            pacing_clock=pacing_clock,
+            sleep=sleep,
+            minimum_interval=minimum_interval,
+        )
     return {
         "refreshed": True,
-        "refresh_token_rotated": not hmac.compare_digest(
-            str(session["refresh_token"]).encode(),
-            str(tokens["refresh_token"]).encode(),
-        ),
+        "refresh_token_rotated": token_rotated(session["refresh_token"], tokens["refresh_token"]),
         "expires_at": utc_iso(float(tokens["access_expires_at"])),
         "remote_verified": profile_binding_preserved,
         "refresh_marker_cleanup_pending": cleanup_pending,

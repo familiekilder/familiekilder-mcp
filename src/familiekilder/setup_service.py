@@ -22,6 +22,7 @@ from .client_defaults import (
     store_default,
 )
 from .connection_status import auth_module, connection_state, has_local_session
+from .core import FamiliekilderError
 from .session_move import moved_sources
 from .live_config import Config
 from .setup_clients import (
@@ -110,10 +111,17 @@ class SetupService:
                 if source.name in moved:
                     state = "moved"
                 row = {
-                    "id": source.name, "label": source.label, "description": source.description,
-                    "state": state, "enabled": source.name in config.services,
+                    "id": source.name,
+                    "label": source.label,
+                    "description": source.description,
+                    "state": state,
+                    "enabled": source.name in config.services,
                     "has_session": existing,
-                    **({"moved_to": moved[source.name].get("moved_to")} if source.name in moved else {}),
+                    **(
+                        {"moved_to": moved[source.name].get("moved_to")}
+                        if source.name in moved
+                        else {}
+                    ),
                     "setup": self._setup_kind(source.name),
                     # A newer built-in setup the source refuses while logged in.
                     "renewal_pending": self._renewal_pending(source.name),
@@ -125,19 +133,32 @@ class SetupService:
                     # for example that a token was withdrawn.
                     row["detail"] = status["detail"]
                 rows.append(row)
-            job = None if self.job is None else {
-                "id": self.job.id, "source": self.job.source, "phase": self.job.phase,
-                "message": self.job.message,
-            }
+            job = (
+                None
+                if self.job is None
+                else {
+                    "id": self.job.id,
+                    "source": self.job.source,
+                    "phase": self.job.phase,
+                    "message": self.job.message,
+                }
+            )
             return {
-                "version": __version__, "data_root": self._display_root(),
-                "services": rows, "job": job, "tested": self.tested,
+                "version": __version__,
+                "data_root": self._display_root(),
+                "services": rows,
+                "job": job,
+                "tested": self.tested,
                 "capabilities": {"disconnect_client": True},
                 "clients": [client_state(client, self.root, self.home) for client in CLIENT_NAMES],
                 "browsers": self._browsers(),
-                "dependencies": {"browser": bool(installed_browsers()),
-                                 "pdf": bool(shutil.which("pdftotext") and shutil.which("pdftoppm")),
-                                 "word": bool(shutil.which("soffice") or Path("/Applications/LibreOffice.app").exists())},
+                "dependencies": {
+                    "browser": bool(installed_browsers()),
+                    "pdf": bool(shutil.which("pdftotext") and shutil.which("pdftoppm")),
+                    "word": bool(
+                        shutil.which("soffice") or Path("/Applications/LibreOffice.app").exists()
+                    ),
+                },
             }
 
     def _display_root(self) -> str:
@@ -193,7 +214,7 @@ class SetupService:
 
         try:
             stored = load_client_config(self.root).municipality
-        except Exception:
+        except (FamiliekilderError, OSError, ValueError):
             return None
         return {"id": stored.organization_number, "name": stored.display_name}
 
@@ -205,7 +226,7 @@ class SetupService:
             return renewal_pending(self.root, source, module=module) and has_local_session(
                 module, self.root
             )
-        except Exception:
+        except (FamiliekilderError, OSError, ValueError):
             return False
 
     @staticmethod
@@ -213,7 +234,7 @@ class SetupService:
         # A broken defaults file must not take the whole wizard down.
         try:
             return setup_kind(source)
-        except Exception:
+        except (FamiliekilderError, OSError, ValueError):
             return "unavailable"
 
     def flyt_municipalities(self) -> list[dict[str, str]]:
@@ -226,7 +247,7 @@ class SetupService:
 
                 try:
                     listed = list_municipalities()
-                except Exception:
+                except (FamiliekilderError, OSError, ValueError):
                     raise SetupError("Kommunelisten fra Flyt kunne ikke hentes. Prøv igjen om litt.") from None
                 rows = [{"id": item["organization_number"], "name": item["display_name"]} for item in listed]
                 self._municipalities = sorted(rows, key=lambda row: (row["name"].casefold(), row["id"]))
@@ -427,7 +448,7 @@ class SetupService:
 
         try:
             stored = flyt_auth.load_client_config(self.root).municipality
-        except Exception:
+        except (FamiliekilderError, OSError, ValueError):
             stored = None
         if stored == chosen:
             return
@@ -440,7 +461,7 @@ class SetupService:
         try:
             content = json.dumps(flyt_auth.ClientConfig(chosen).as_private_json())
             self._configure_client(flyt_auth.SOURCE, content)
-        except Exception as error:
+        except (FamiliekilderError, OSError, ValueError) as error:
             if logged_out:
                 raise _JobFailure(
                     "Du er logget ut av Flyt, men den nye kommunen kunne ikke lagres. Prøv igjen."
@@ -468,7 +489,7 @@ class SetupService:
         try:
             if not renewal_pending(self.root, source, module=module):
                 return
-        except Exception:
+        except (FamiliekilderError, OSError, ValueError):
             return
         try:
             with private_source_lock(self.root, source, wait=True, timeout=30):
@@ -477,7 +498,7 @@ class SetupService:
                     return
                 except RenewalRefused:
                     pass
-                except Exception:
+                except (FamiliekilderError, OSError, ValueError):
                     return
                 if not replace:
                     return
@@ -490,7 +511,7 @@ class SetupService:
                     job.logged_out = True
                 try:
                     refresh_stored_default(self.root, source, module=module)
-                except Exception:
+                except Exception:  # noqa: BLE001 - user was already logged out; report clearly
                     raise _JobFailure(
                         f"Du er logget ut av {label}, men det nye oppsettet kunne ikke lagres. "
                         "Prøv igjen."
