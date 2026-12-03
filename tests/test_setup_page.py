@@ -531,8 +531,12 @@ function createHarness(options = {}) {
     },
   };
 
+  const documentListeners = new Map();
+  const windowListeners = new Map();
+
   const document = {
     readyState: 'complete',
+    visibilityState: 'visible',
     activeElement: null,
     getElementById(id) {
       assert.ok(Object.prototype.hasOwnProperty.call(elements, id), `Unknown element id: ${id}`);
@@ -547,7 +551,15 @@ function createHarness(options = {}) {
         },
       };
     },
-    addEventListener() {},
+    addEventListener(type, fn) {
+      if (!documentListeners.has(type)) documentListeners.set(type, new Set());
+      documentListeners.get(type).add(fn);
+    },
+    dispatchEvent(type) {
+      for (const fn of [...(documentListeners.get(type) || [])]) {
+        fn();
+      }
+    },
   };
 
   const fakeSetTimeout = (fn, delay) => {
@@ -648,9 +660,14 @@ function createHarness(options = {}) {
     fetch: wrappedFetch,
     setTimeout: fakeSetTimeout,
     clearTimeout: fakeClearTimeout,
+    Date: { now: () => now },
     AbortController: createFakeAbortControllerClass(),
     getSelection: () => selection,
     FamiliekilderSetup: wizardController,
+    addEventListener(type, fn) {
+      if (!windowListeners.has(type)) windowListeners.set(type, new Set());
+      windowListeners.get(type).add(fn);
+    },
     Promise,
     Error,
     TypeError,
@@ -679,6 +696,11 @@ function createHarness(options = {}) {
     timers,
     wizardLog,
     getWizardCallbacks: () => wizardCallbacks,
+    dispatchWindowEvent(type) {
+      for (const fn of [...(windowListeners.get(type) || [])]) {
+        fn();
+      }
+    },
     advance,
     flushMicrotasks,
   };
@@ -1325,6 +1347,226 @@ async function testInstallPlatformTabsAndCopy() {
   );
 }
 
+async function testAutoReconnectShowsGreenContactAndNeste() {
+  let serverUp = false;
+  const h = createHarness({
+    fetch: (url) => {
+      if (!serverUp) {
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      if (url === 'http://127.0.0.1:28417/status') {
+        return Promise.resolve(okJsonResponse({ app: 'familiekilder-mcp', protocol: 2 }));
+      }
+      if (url === 'http://127.0.0.1:28417/api/session') {
+        return Promise.resolve(okJsonResponse({ token: 'tok-reconnected', protocol: 2 }));
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    },
+    permissions: () => Promise.resolve(createFakePermissionStatus('granted')),
+  });
+  await flushMicrotasks();
+
+  // Initial auto-check fails -> no-contact with background reconnect polling armed.
+  assert.equal(h.elements['check-panel'].dataset.state, 'no-contact');
+  assert.equal(h.elements['connect-view'].hidden, false);
+  assert.equal(h.elements['wizard-view'].hidden, true);
+  assert.equal(h.fetchCalls.length, 1);
+
+  // Server still down after 1 s: poll fires silently without flashing checking.
+  await h.advance(1000);
+  assert.equal(h.fetchCalls.length, 2);
+  assert.equal(h.elements['check-panel'].dataset.state, 'no-contact');
+
+  // Local server starts -> next poll flips card to green contact with Neste button,
+  // staying on connect-view until the user clicks Neste.
+  serverUp = true;
+  await h.advance(1000);
+  assert.equal(h.fetchCalls.length, 3);
+  assert.equal(h.elements['connect-view'].hidden, false);
+  assert.equal(h.elements['wizard-view'].hidden, true);
+  assert.equal(h.elements['check-panel'].dataset.state, 'contact');
+  assert.equal(
+    h.elements['status-title'].textContent,
+    'Koblet til veiviseren',
+  );
+  assert.equal(h.elements['check-button'].textContent, 'Neste');
+  assert.equal(h.elements['check-button'].className, 'primary');
+  assert.equal(h.wizardLog.filter((e) => e.op === 'connect').length, 0);
+
+  // If the server disappears before clicking Neste, health poll flips back to no-contact.
+  serverUp = false;
+  await h.advance(2000);
+  assert.equal(h.elements['check-panel'].dataset.state, 'no-contact');
+  assert.equal(h.elements['check-button'].textContent, 'Prøv igjen');
+
+  // Returning focus triggers an immediate poll when the server comes back.
+  serverUp = true;
+  h.dispatchWindowEvent('focus');
+  await flushMicrotasks();
+  assert.equal(h.elements['check-panel'].dataset.state, 'contact');
+  assert.equal(h.elements['check-button'].textContent, 'Neste');
+
+  // Clicking Neste completes the handshake and enters the wizard view.
+  h.elements['check-button'].click();
+  await flushMicrotasks();
+  assert.equal(h.elements['connect-view'].hidden, true);
+  assert.equal(h.elements['wizard-view'].hidden, false);
+  assert.equal(h.elements['check-panel'].dataset.state, 'connected');
+  assert.equal(h.timers.size, 0);
+  const connects = h.wizardLog.filter((e) => e.op === 'connect');
+  assert.equal(connects.length, 1);
+  assert.equal(connects[0].token, 'tok-reconnected');
+}
+
+async function testBackgroundPollGuardsPromptDeniedAndIncompatible() {
+  // Permission 'prompt' in no-contact must never background-poll.
+  const hPrompt = createHarness({
+    fetch: () => Promise.reject(new TypeError('Failed to fetch')),
+    permissions: () => Promise.resolve(createFakePermissionStatus('prompt')),
+  });
+  hPrompt.elements['check-button'].click();
+  await flushMicrotasks();
+  assert.equal(hPrompt.elements['check-panel'].dataset.state, 'no-contact');
+  assert.equal(hPrompt.fetchCalls.length, 1);
+  await hPrompt.advance(5000);
+  assert.equal(hPrompt.fetchCalls.length, 1);
+  assert.equal(hPrompt.timers.size, 0);
+
+  // Permission switching to 'denied' during background polling stops polling without another fetch.
+  const perm = createFakePermissionStatus('granted');
+  const hDeniedLater = createHarness({
+    fetch: () => Promise.reject(new TypeError('Failed to fetch')),
+    permissions: () => Promise.resolve(perm),
+  });
+  await flushMicrotasks();
+  assert.equal(hDeniedLater.elements['check-panel'].dataset.state, 'no-contact');
+  assert.equal(hDeniedLater.elements['status-denied'].hidden, true);
+  assert.equal(hDeniedLater.fetchCalls.length, 1);
+  perm.setState('denied');
+  await hDeniedLater.advance(1000);
+  assert.equal(hDeniedLater.fetchCalls.length, 1);
+  assert.equal(hDeniedLater.elements['status-denied'].hidden, false);
+  assert.equal(hDeniedLater.timers.size, 0);
+
+  // Permission returning from 'granted' to 'prompt' between polls sends zero further fetches.
+  const permReset = createFakePermissionStatus('granted');
+  const hPromptReset = createHarness({
+    fetch: () => Promise.reject(new TypeError('Failed to fetch')),
+    permissions: () => Promise.resolve(permReset),
+  });
+  await flushMicrotasks();
+  assert.equal(hPromptReset.elements['check-panel'].dataset.state, 'no-contact');
+  assert.equal(hPromptReset.fetchCalls.length, 1);
+  permReset.setState('prompt');
+  await hPromptReset.advance(5000);
+  assert.equal(hPromptReset.fetchCalls.length, 1);
+  assert.equal(hPromptReset.timers.size, 0);
+
+  // Unknown/unsupported permission API never background-polls (explicit click path only).
+  const hUnknownPerm = createHarness({
+    fetch: () => Promise.reject(new TypeError('Failed to fetch')),
+    permissions: null,
+  });
+  hUnknownPerm.elements['check-button'].click();
+  await flushMicrotasks();
+  assert.equal(hUnknownPerm.elements['check-panel'].dataset.state, 'no-contact');
+  assert.equal(hUnknownPerm.fetchCalls.length, 1);
+  await hUnknownPerm.advance(5000);
+  assert.equal(hUnknownPerm.fetchCalls.length, 1);
+  assert.equal(hUnknownPerm.timers.size, 0);
+
+  // Hanging probe times out at 1500 ms and schedules retry from probe start (50 ms min delay).
+  let pollAttempt = 0;
+  const hCadence = createHarness({
+    fetch: (_url, opts) => {
+      pollAttempt += 1;
+      if (pollAttempt === 1) {
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      if (pollAttempt === 2) {
+        return new Promise((_res, rej) => {
+          opts.signal.addEventListener('abort', () => rej(new Error('Aborted')));
+        });
+      }
+      return Promise.resolve(okJsonResponse({ app: 'familiekilder-mcp', protocol: 2 }));
+    },
+    permissions: () => Promise.resolve(createFakePermissionStatus('granted')),
+  });
+  await flushMicrotasks();
+  assert.equal(hCadence.elements['check-panel'].dataset.state, 'no-contact');
+  await hCadence.advance(1000); // starts hanging probe #2
+  assert.equal(hCadence.fetchCalls.length, 2);
+  await hCadence.advance(1500); // probe #2 aborts at 1500 ms; next retry scheduled in 50 ms
+  assert.equal(hCadence.fetchCalls[1].opts.signal.aborted, true);
+  assert.equal(hCadence.fetchCalls.length, 2);
+  await hCadence.advance(50); // probe #3 fires promptly and flips to contact
+  assert.equal(hCadence.fetchCalls.length, 3);
+  assert.equal(hCadence.elements['check-panel'].dataset.state, 'contact');
+  assert.equal(hCadence.elements['check-button'].textContent, 'Neste');
+
+  // Failed /api/session after healthy /status shows local fallback and must NOT bounce back to green Neste.
+  let failSession = true;
+  const hBadHandshake = createHarness({
+    fetch: (url) => {
+      if (url === 'http://127.0.0.1:28417/status') {
+        return Promise.resolve(okJsonResponse({ app: 'familiekilder-mcp', protocol: 2 }));
+      }
+      if (failSession) {
+        return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
+      }
+      return Promise.resolve(okJsonResponse({ token: 'tok-recovered', protocol: 2 }));
+    },
+    permissions: () => Promise.resolve(createFakePermissionStatus('granted')),
+  });
+  await flushMicrotasks();
+  assert.equal(hBadHandshake.elements['check-panel'].dataset.state, 'no-contact');
+  assert.equal(hBadHandshake.elements['continue-link'].hidden, false);
+  assert.equal(hBadHandshake.elements['check-button'].textContent, 'Prøv igjen');
+  assert.equal(hBadHandshake.timers.size, 0);
+  await hBadHandshake.advance(5000);
+  assert.equal(hBadHandshake.elements['check-panel'].dataset.state, 'no-contact');
+  assert.equal(hBadHandshake.elements['check-button'].textContent, 'Prøv igjen');
+  failSession = false;
+  hBadHandshake.elements['check-button'].click();
+  await flushMicrotasks();
+  assert.equal(hBadHandshake.elements['wizard-view'].hidden, false);
+
+  // Background poll seeing legacy protocol 1 switches to incompatible and stops polling.
+  let legacyUp = false;
+  const hLegacy = createHarness({
+    fetch: () =>
+      legacyUp
+        ? Promise.resolve(okJsonResponse({ app: 'familiekilder-mcp', protocol: 1 }))
+        : Promise.reject(new TypeError('Failed to fetch')),
+    permissions: () => Promise.resolve(createFakePermissionStatus('granted')),
+  });
+  await flushMicrotasks();
+  assert.equal(hLegacy.elements['check-panel'].dataset.state, 'no-contact');
+  legacyUp = true;
+  await hLegacy.advance(1000);
+  assert.equal(hLegacy.elements['check-panel'].dataset.state, 'incompatible');
+  assert.equal(hLegacy.elements['continue-link'].hidden, false);
+  assert.equal(hLegacy.timers.size, 0);
+
+  // visibilitychange to visible also triggers immediate poll.
+  let visUp = false;
+  const hVis = createHarness({
+    fetch: () =>
+      visUp
+        ? Promise.resolve(okJsonResponse({ app: 'familiekilder-mcp', protocol: 2 }))
+        : Promise.reject(new TypeError('Failed to fetch')),
+    permissions: () => Promise.resolve(createFakePermissionStatus('granted')),
+  });
+  await flushMicrotasks();
+  assert.equal(hVis.elements['check-panel'].dataset.state, 'no-contact');
+  visUp = true;
+  hVis.document.visibilityState = 'visible';
+  hVis.document.dispatchEvent('visibilitychange');
+  await flushMicrotasks();
+  assert.equal(hVis.elements['check-panel'].dataset.state, 'contact');
+  assert.equal(hVis.elements['check-button'].textContent, 'Neste');
+}
+
 async function main() {
   const cases = [
     testIdleClickAndFullHandshake,
@@ -1340,6 +1582,8 @@ async function main() {
     testDisconnectExpiredRefreshAndCloseLifecycle,
     testClipboardSuccessAndFailure,
     testInstallPlatformTabsAndCopy,
+    testAutoReconnectShowsGreenContactAndNeste,
+    testBackgroundPollGuardsPromptDeniedAndIncompatible,
   ];
   for (const testCase of cases) {
     await testCase();
@@ -1374,7 +1618,7 @@ class SetupPageStateMachineTests(unittest.TestCase):
             0,
             f"Node state-machine harness failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}",
         )
-        self.assertIn("ok 13", result.stdout)
+        self.assertIn("ok 15", result.stdout)
 
 
 if __name__ == "__main__":

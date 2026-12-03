@@ -15,6 +15,10 @@
   const KNOWN_TIMEOUT_MS = 5000;
   const UNKNOWN_TIMEOUT_MS = 60000;
   const PROMPT_HELP_MS = 60000;
+  const RECONNECT_POLL_MS = 1000;
+  const RECONNECT_MIN_DELAY_MS = 50;
+  const CONTACT_POLL_MS = 2000;
+  const POLL_TIMEOUT_MS = 1500;
 
   const TEXT = {
     idleTitle: 'Koble til veiviseren',
@@ -24,6 +28,10 @@
     checkingTitle: 'Kobler til …',
     checkingDetail: 'Ser etter veiviseren på maskinen. Velg Tillat hvis nettleseren spør.',
     checkingAction: 'Prøv igjen',
+    contactTitle: 'Koblet til veiviseren',
+    contactDetail:
+      'Nettleseren og terminalen er koblet sammen. Trykk Neste for å velge tjenestene du bruker.',
+    contactAction: 'Neste',
     incompatibleLegacyTitle: 'Åpne veiviseren lokalt',
     incompatibleLegacyDetail:
       'Veiviseren på maskinen er en eldre versjon. Åpne den lokalt i en ny fane, eller oppdater familiekilder-mcp.',
@@ -31,9 +39,12 @@
     incompatibleNewerDetail: 'Last siden på nytt, eller åpne veiviseren lokalt i en ny fane.',
     incompatibleAction: 'Prøv igjen',
     noContactTitle: 'Får ikke kontakt med veiviseren',
-    noContactDetail: 'Start veiviseren med kommandoen over og velg Prøv igjen.',
+    noContactDetail:
+      'Start veiviseren med kommandoen over. Siden oppdateres automatisk når den svarer, eller velg Prøv igjen.',
     disconnectedDetail:
-      'Veiviseren svarer ikke lenger. Start den igjen med kommandoen over i samme mappe, eller bruk «Har du installert før?» nederst. Velg så Prøv igjen.',
+      'Veiviseren svarer ikke lenger. Start den igjen med kommandoen over i samme mappe, eller bruk «Har du installert før?» nederst. Siden oppdateres automatisk, eller velg Prøv igjen.',
+    handshakeErrorTitle: 'Får kontakt, men kunne ikke åpne veiviseren her',
+    handshakeErrorDetail: 'Prøv igjen, eller åpne veiviseren lokalt i en ny fane.',
     assetErrorTitle: 'Veiviseren kunne ikke lastes',
     assetErrorDetail: 'Last siden på nytt, eller åpne veiviseren direkte under.',
     embeddedTitle: 'Åpne siden i en egen fane',
@@ -129,6 +140,195 @@
   let activeAttempt = null;
   let refreshingSession = null;
   let refreshController = null;
+  let pollEpoch = 0;
+  let pollTimerId = null;
+  let pollTimeoutId = null;
+  let pollController = null;
+  let pollMode = null;
+  let pollAttemptEpoch = 0;
+  let pollDisconnected = false;
+  let pollInFlight = false;
+
+  function canPollStatus(permissionStatus) {
+    return Boolean(permissionStatus && permissionStatus.state === 'granted');
+  }
+
+  function stopReconnectPolling() {
+    pollEpoch += 1;
+    pollMode = null;
+    pollInFlight = false;
+    clearTimeoutSafe(pollTimerId);
+    pollTimerId = null;
+    clearTimeoutSafe(pollTimeoutId);
+    pollTimeoutId = null;
+    if (pollController) {
+      pollController.abort();
+      pollController = null;
+    }
+  }
+
+  function scheduleReconnectPoll(epoch, delayMs) {
+    clearTimeoutSafe(pollTimerId);
+    pollTimerId = setTimeout(() => {
+      pollTimerId = null;
+      runReconnectPoll(epoch);
+    }, delayMs);
+  }
+
+  function startReconnectPolling(mode, attemptEpoch, options = {}) {
+    if (isEmbeddedInFrame()) {
+      return;
+    }
+    stopReconnectPolling();
+    pollMode = mode;
+    pollAttemptEpoch = attemptEpoch;
+    pollDisconnected = Boolean(options.disconnected);
+    const epoch = pollEpoch;
+    scheduleReconnectPoll(epoch, mode === 'contact' ? CONTACT_POLL_MS : RECONNECT_POLL_MS);
+  }
+
+  function stopPollingOnPermissionLoss(permissionStatus) {
+    const isDenied = Boolean(permissionStatus && permissionStatus.state === 'denied');
+    const wasDisconnected = pollDisconnected;
+    const wasContact = pollMode === 'contact';
+    stopReconnectPolling();
+    if (isDenied || wasContact) {
+      showView('connect');
+      renderState('no-contact', { denied: isDenied, disconnected: wasDisconnected });
+    }
+  }
+
+  async function runReconnectPoll(epoch) {
+    if (
+      epoch !== pollEpoch ||
+      pollMode === null ||
+      pollAttemptEpoch !== latestAttemptId ||
+      isEmbeddedInFrame()
+    ) {
+      return;
+    }
+    pollInFlight = true;
+    const startedAt = Date.now();
+    let controller = null;
+    let response = null;
+    let payload = null;
+    try {
+      // Recheck permission before sending any background fetch so a revoked or reset
+      // permission ('prompt' / 'denied' / unknown) never triggers an unsolicited prompt.
+      const prePermission = await queryPermission();
+      if (
+        epoch !== pollEpoch ||
+        pollMode === null ||
+        pollAttemptEpoch !== latestAttemptId ||
+        isEmbeddedInFrame()
+      ) {
+        return;
+      }
+      if (!canPollStatus(prePermission)) {
+        stopPollingOnPermissionLoss(prePermission);
+        return;
+      }
+
+      controller = typeof AbortController === 'function' ? new AbortController() : null;
+      pollController = controller;
+      clearTimeoutSafe(pollTimeoutId);
+      pollTimeoutId = setTimeout(() => {
+        pollTimeoutId = null;
+        if (pollController === controller && controller) {
+          controller.abort();
+        }
+      }, POLL_TIMEOUT_MS);
+
+      const requestOptions = {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+      };
+      if (controller) {
+        requestOptions.signal = controller.signal;
+      }
+
+      try {
+        response = await fetch(STATUS_URL, requestOptions);
+        if (response && response.ok) {
+          payload = await response.json();
+        }
+      } catch (_error) {
+        response = null;
+        payload = null;
+      }
+    } finally {
+      clearTimeoutSafe(pollTimeoutId);
+      pollTimeoutId = null;
+      if (controller && pollController === controller) {
+        pollController = null;
+      }
+      pollInFlight = false;
+    }
+
+    if (
+      epoch !== pollEpoch ||
+      pollMode === null ||
+      pollAttemptEpoch !== latestAttemptId ||
+      isEmbeddedInFrame()
+    ) {
+      return;
+    }
+
+    if (response && response.ok && isStatusEnvelope(payload)) {
+      if (!SUPPORTED_PROTOCOLS.includes(payload.protocol)) {
+        stopReconnectPolling();
+        showView('connect');
+        renderState('incompatible', { legacy: LEGACY_PROTOCOLS.includes(payload.protocol) });
+        return;
+      }
+      if (pollMode !== 'contact') {
+        pollMode = 'contact';
+        showView('connect');
+        renderState('contact');
+      }
+      scheduleReconnectPoll(epoch, CONTACT_POLL_MS);
+      return;
+    }
+
+    const permissionStatus = await queryPermission();
+    if (
+      epoch !== pollEpoch ||
+      pollMode === null ||
+      pollAttemptEpoch !== latestAttemptId ||
+      isEmbeddedInFrame()
+    ) {
+      return;
+    }
+    if (!canPollStatus(permissionStatus)) {
+      stopPollingOnPermissionLoss(permissionStatus);
+      return;
+    }
+    if (pollMode === 'contact') {
+      pollMode = 'no-contact';
+      showView('connect');
+      renderState('no-contact', { denied: false, disconnected: pollDisconnected });
+    }
+    const elapsed = Math.max(0, Date.now() - startedAt);
+    const retryDelay = Math.max(RECONNECT_MIN_DELAY_MS, RECONNECT_POLL_MS - elapsed);
+    scheduleReconnectPoll(epoch, retryDelay);
+  }
+
+  function triggerReconnectPollNow() {
+    if (
+      pollMode === null ||
+      pollInFlight ||
+      pollTimerId === null ||
+      pollAttemptEpoch !== latestAttemptId ||
+      isEmbeddedInFrame()
+    ) {
+      return;
+    }
+    clearTimeoutSafe(pollTimerId);
+    pollTimerId = null;
+    runReconnectPoll(pollEpoch);
+  }
 
   function cancelSessionRefresh() {
     if (refreshController) {
@@ -216,9 +416,11 @@
     promptHelp.hidden = !options.promptHelp;
     denied.hidden = !options.denied;
     detail.hidden = false;
-    // When the browser blocks local access, the direct link is the way forward.
-    continueLink.hidden = state !== 'incompatible' && !options.denied;
-    otherAddress.hidden = state !== 'incompatible' && !options.denied;
+    // Show the direct local link when incompatible, blocked by the browser, or handshake failed.
+    const showLocalFallback =
+      state === 'incompatible' || Boolean(options.denied) || Boolean(options.handshakeFailed);
+    continueLink.hidden = !showLocalFallback;
+    otherAddress.hidden = !showLocalFallback;
     checkButton.hidden = state === 'embedded';
 
     if (state === 'idle') {
@@ -231,6 +433,11 @@
       detail.textContent = TEXT.checkingDetail;
       checkButton.textContent = TEXT.checkingAction;
       checkButton.className = 'secondary';
+    } else if (state === 'contact') {
+      title.textContent = TEXT.contactTitle;
+      detail.textContent = TEXT.contactDetail;
+      checkButton.textContent = TEXT.contactAction;
+      checkButton.className = 'primary';
     } else if (state === 'incompatible') {
       const isLegacy = Boolean(options.legacy);
       title.textContent = isLegacy ? TEXT.incompatibleLegacyTitle : TEXT.incompatibleNewerTitle;
@@ -245,16 +452,20 @@
         ? TEXT.assetErrorTitle
         : options.denied
           ? TEXT.deniedTitle
-          : TEXT.noContactTitle;
+          : options.handshakeFailed
+            ? TEXT.handshakeErrorTitle
+            : TEXT.noContactTitle;
       detail.textContent = options.assetError
         ? TEXT.assetErrorDetail
-        : options.disconnected
-          ? TEXT.disconnectedDetail
-          : TEXT.noContactDetail;
+        : options.handshakeFailed
+          ? TEXT.handshakeErrorDetail
+          : options.disconnected
+            ? TEXT.disconnectedDetail
+            : TEXT.noContactDetail;
       // The denied note says what to do; the general detail would point to the install command.
-      detail.hidden = Boolean(options.denied) && !options.assetError;
+      detail.hidden = Boolean(options.denied) && !options.assetError && !options.handshakeFailed;
       checkButton.textContent = TEXT.noContactAction;
-      checkButton.className = options.denied ? 'secondary' : 'primary';
+      checkButton.className = options.denied || options.handshakeFailed ? 'secondary' : 'primary';
     }
   }
 
@@ -272,19 +483,23 @@
     }, delayMs);
   }
 
-  async function handleFailure(attempt) {
+  async function handleFailure(attempt, options = {}) {
     if (!isCurrent(attempt) || attempt.finished) {
       return;
     }
     attempt.finished = true;
     cleanupAttempt(attempt, false);
+    const handshakeFailed = Boolean(options.handshakeFailed || attempt.handshakeStarted);
     const permissionStatus = await queryPermission();
     if (!isCurrent(attempt)) {
       return;
     }
     const isDenied = Boolean(permissionStatus && permissionStatus.state === 'denied');
     showView('connect');
-    renderState('no-contact', { denied: isDenied });
+    renderState('no-contact', { denied: isDenied, handshakeFailed });
+    if (!handshakeFailed && canPollStatus(permissionStatus)) {
+      startReconnectPolling('no-contact', attempt.id, { disconnected: false });
+    }
   }
 
   function handleIncompatible(attempt, protocol) {
@@ -293,6 +508,7 @@
     }
     attempt.finished = true;
     cleanupAttempt(attempt, false);
+    stopReconnectPolling();
     showView('connect');
     renderState('incompatible', { legacy: LEGACY_PROTOCOLS.includes(protocol) });
   }
@@ -343,6 +559,7 @@
   async function handleWizardDisconnect() {
     const wizardHadFocus = focusWasInsideWizard();
     cancelSessionRefresh();
+    stopReconnectPolling();
     latestAttemptId += 1;
     const disconnectId = latestAttemptId;
     if (activeAttempt) {
@@ -365,11 +582,14 @@
     }
     if (permissionStatus && permissionStatus.state === 'denied') {
       renderState('no-contact', { denied: true, disconnected: true });
+    } else if (canPollStatus(permissionStatus)) {
+      startReconnectPolling('no-contact', disconnectId, { disconnected: true });
     }
   }
 
   function handleWizardClosed() {
     cancelSessionRefresh();
+    stopReconnectPolling();
     latestAttemptId += 1;
     if (activeAttempt) {
       cleanupAttempt(activeAttempt, true);
@@ -386,6 +606,7 @@
     if (refreshingSession) {
       return refreshingSession;
     }
+    stopReconnectPolling();
     const wizardHadFocus = focusWasInsideWizard();
     const sessionEpoch = latestAttemptId;
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -513,6 +734,7 @@
     }
     attempt.finished = true;
     cleanupAttempt(attempt, false);
+    stopReconnectPolling();
     renderState('connected');
     showView('wizard');
     if (typeof wizard.focusCurrentStep === 'function') {
@@ -567,11 +789,13 @@
 
   function startCheck() {
     if (isEmbeddedInFrame()) {
+      stopReconnectPolling();
       showView('connect');
       renderState('embedded');
       return;
     }
     cancelSessionRefresh();
+    stopReconnectPolling();
     if (activeAttempt) {
       cleanupAttempt(activeAttempt, true);
       activeAttempt = null;
@@ -590,6 +814,7 @@
       promptHelpId: null,
       permissionStatus: null,
       permissionListener: null,
+      handshakeStarted: false,
       finished: false,
     };
     activeAttempt = attempt;
@@ -648,6 +873,7 @@
           return;
         }
         // Loopback access is now confirmed; give the session + initial state handshake a fresh 5 s budget.
+        attempt.handshakeStarted = true;
         detachPermissionListener(attempt);
         clearTimeoutSafe(attempt.promptHelpId);
         attempt.promptHelpId = null;
@@ -657,7 +883,7 @@
         try {
           session = await requestSession(controller ? controller.signal : undefined);
         } catch (_error) {
-          await handleFailure(attempt);
+          await handleFailure(attempt, { handshakeFailed: true });
           return;
         }
         if (!isCurrent(attempt) || attempt.finished) {
@@ -668,7 +894,7 @@
           return;
         }
         if (session.status !== 'ok') {
-          await handleFailure(attempt);
+          await handleFailure(attempt, { handshakeFailed: true });
           return;
         }
         await finishConnect(attempt, session.token);
@@ -793,6 +1019,7 @@
   }
 
   function reopenFromClosed() {
+    stopReconnectPolling();
     showView('connect');
     renderState('idle');
     const checkButton = byId('check-button');
@@ -834,6 +1061,16 @@
     const reopenButton = byId('reopen-button');
     if (reopenButton) {
       reopenButton.addEventListener('click', reopenFromClosed);
+    }
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          triggerReconnectPollNow();
+        }
+      });
+    }
+    if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+      window.addEventListener('focus', triggerReconnectPollNow);
     }
     // If local access is already granted, connect immediately without an extra click.
     queryPermission().then((permissionStatus) => {

@@ -39,9 +39,15 @@ hvis noe går galt. Si gjerne fra under **Issues**, også når det virker.
 
 Kjør kommandoen i terminalen i mappen der du vil ha `familiekilder-mcp`. Skriptet
 kontrollerer at Python 3.11 eller nyere finnes, laster ned kildekoden til
-`./familiekilder-mcp`, setter opp `.private/venv` og åpner oppsettssiden i
-nettleseren. Kjører du den samme kommandoen igjen fra samme mappe senere, starter den
-veiviseren rett fra mappen som finnes, uten å laste ned på nytt.
+`./familiekilder-mcp`, setter opp `.private/venv` og starter den lokale
+veiviseren. Har du allerede oppsettssiden åpen i nettleseren med tillatt lokal
+tilgang (velg **Koble til** og **Tillat** først), oppdager den åpne fanen
+vanligvis serveren innen et par sekunder — da åpnes det ikke noe nytt vindu,
+både nettleseren og terminalen viser grønn prikk, og du trykker **Neste**. Hvis
+ingen fane svarer i tide (for eksempel hvis fanen sover i bakgrunnen eller
+mangler lokal tilgang), åpnes oppsettssiden i nettleseren som før. Kjører du den
+samme kommandoen igjen fra samme mappe senere, starter den veiviseren rett fra
+mappen som finnes, uten å laste ned på nytt.
 
 **macOS og Linux:**
 
@@ -316,8 +322,10 @@ Brukte du `--root MAPPE` eller `--profile NAVN` sist, må flagget stå **før**
 ~/familiekilder-mcp/.private/venv/bin/python -I -m familiekilder --profile nabo setup --no-open
 ```
 
-Fjern `--no-open` hvis du vil at kommandoen også skal åpne nettleseren. Klikk
-deretter **Prøv igjen** i den åpne oppsettssidefanen. Har du en gammel
+Fjern `--no-open` hvis du vil at kommandoen også skal åpne nettleseren når ingen
+oppsettssidefane allerede er koblet til. Når oppsettet svarer, bytter en åpen
+oppsettssidefane med lokal tilgang automatisk til grønn status med knappen
+**Neste** (eller klikk **Prøv igjen**). Har du en gammel
 veiviserfane på port `28417`, merker den at en ny prosess har overtatt porten
 (utløpt token) og viser knappen **Last siden på nytt**.
 

@@ -446,14 +446,21 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                     "--no-open must not call webbrowser.open",
                 )
 
-                # Click "Prøv igjen" in the SAME tab -> wizard wakes right back up with saved state.
+                # The SAME open tab automatically detects the restarted wizard, flips to green
+                # contact with "Neste", and clicking "Neste" opens the wizard with saved state.
                 self.assertEqual(pages_page.target_id, pages_target_id)
-                self.assertEqual(
-                    pages_page.evaluate(
-                        "document.getElementById('check-button').textContent.trim()"
-                    ),
-                    "Prøv igjen",
+                pages_page.wait_for(
+                    "document.getElementById('connect-view').hidden === false"
+                    " && document.getElementById('wizard-view').hidden === true"
+                    " && document.getElementById('check-panel').dataset.state === 'contact'"
+                    " && document.getElementById('check-button').textContent.trim() === 'Neste'",
+                    timeout=10.0,
                 )
+                self.assertIn(
+                    "Koblet til veiviseren",
+                    pages_page.evaluate("document.getElementById('status-title').textContent"),
+                )
+                wizard2.wait_for_stdout("Koblet til oppsettssiden i nettleseren.")
                 pages_page.click("#check-button")
                 self._wait_for_remote_wizard_ready(pages_page)
                 self.assertEqual(pages_page.target_id, pages_target_id)
@@ -1033,8 +1040,9 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                     "      && document.getElementById('data-root').textContent.trim() === "
                     + json.dumps(footer_b)
                     + ") return 'switched';"
+                    "  const st = document.getElementById('check-panel').dataset.state;"
                     "  if (document.getElementById('connect-view').hidden === false"
-                    "      && document.getElementById('check-panel').dataset.state === 'no-contact')"
+                    "      && (st === 'no-contact' || st === 'contact'))"
                     "    return 'disconnected';"
                     "  return null;"
                     "})()",
@@ -1067,6 +1075,93 @@ class SetupPageBrowserAcceptanceTests(_BrowserAcceptanceBase):
                     footer_b,
                 )
                 self.assertEqual(self._hoopit_status(pages_page), "Ikke koblet til")
+
+    def test_existing_tab_reconnects_without_opening_new_browser_window(self) -> None:
+        """Fresh permission profile -> follow displayed steps -> start CLI without --no-open -> no new tab."""
+
+        local_port = harness.free_port()
+        browser_log = self.base / "no-new-tab-opened-urls.txt"
+        opener_done_log = self.base / "opener-done.txt"
+
+        with harness.LocalPagesServer(PAGES_DIR, local_port=local_port) as pages_server:
+            with self._open_browser(pages_server) as browser:
+                pages_page = browser.page
+                pages_target_id = pages_page.target_id
+                # Start on a fresh browser profile where localhost permission is NOT pre-granted.
+                self._load_pages(pages_page)
+                self.assertEqual(
+                    pages_page.evaluate("document.getElementById('check-panel').dataset.state"),
+                    "idle",
+                )
+                install_lead = pages_page.evaluate(
+                    "document.querySelector('#install-section .card-lead').textContent"
+                )
+                self.assertIn("Koble til", install_lead)
+                self.assertIn("Tillat", install_lead)
+
+                # Step 1 (displayed flow): click "Koble til" and grant localhost access
+                # while the local wizard is not running yet -> enters no-contact and arms polling.
+                pages_page.click("#check-button")
+                pages_page.wait_for(
+                    "document.getElementById('check-panel').dataset.state === 'no-contact'"
+                )
+                browser.set_loopback_permission(setup_page.PAGES_ORIGIN, "granted")
+                pages_page.click("#check-button")
+                pages_page.wait_for(
+                    "document.getElementById('check-panel').dataset.state === 'no-contact'"
+                )
+                self.assertIn(
+                    "Får ikke kontakt med veiviseren",
+                    pages_page.evaluate("document.getElementById('status-title').textContent"),
+                )
+
+                # Step 2: start the CLI WITHOUT --no-open (as install.sh / install.ps1 do).
+                wizard = self._track(
+                    harness.spawn_cli_wizard(
+                        self.root,
+                        self.env,
+                        setup_port=local_port,
+                        browser_log=browser_log,
+                        opener_done_log=opener_done_log,
+                    )
+                )
+                self.assertEqual(wizard.wait_for_port(), local_port)
+
+                # The original tab automatically flips to green contact with "Neste".
+                pages_page.wait_for(
+                    "document.getElementById('connect-view').hidden === false"
+                    " && document.getElementById('wizard-view').hidden === true"
+                    " && document.getElementById('check-panel').dataset.state === 'contact'"
+                    " && document.getElementById('check-button').textContent.trim() === 'Neste'",
+                    timeout=10.0,
+                )
+                wizard.wait_for_stdout("Koblet til oppsettssiden i nettleseren.")
+
+                # Synchronize deterministically with completion of the browser-open decision.
+                harness.wait_for_opener_done(opener_done_log)
+                opened_urls = (
+                    [
+                        line.strip()
+                        for line in browser_log.read_text(encoding="utf-8").splitlines()
+                        if line.strip()
+                    ]
+                    if browser_log.exists()
+                    else []
+                )
+                self.assertEqual(
+                    opened_urls,
+                    [],
+                    f"Must not open a new browser tab when an existing setup tab connected: {opened_urls}",
+                )
+
+                # Step 3: clicking "Neste" enters "Koble til tjenester" in the same tab.
+                pages_page.click("#check-button")
+                self._wait_for_remote_wizard_ready(pages_page)
+                self.assertEqual(pages_page.target_id, pages_target_id)
+                self.assertIn(
+                    "Koble til tjenester",
+                    pages_page.evaluate("document.getElementById('title-1').textContent"),
+                )
 
 
 @unittest.skipUnless(
@@ -1128,7 +1223,7 @@ class SetupPageRealPortBrowserTests(_BrowserAcceptanceBase):
                 )
                 self.assertEqual(pages_page.target_id, pages_target_id)
 
-                # Restart unmodified CLI on real port 28417 -> retry in same tab wakes wizard back up.
+                # Restart unmodified CLI on real port 28417 -> same tab detects contact and shows Neste.
                 wizard2 = self._track(
                     harness.spawn_cli_wizard(
                         self.root,
@@ -1139,6 +1234,11 @@ class SetupPageRealPortBrowserTests(_BrowserAcceptanceBase):
                 )
                 self.assertEqual(wizard2.wait_for_port(), local_port)
                 harness.wait_for_status(local_port)
+                pages_page.wait_for(
+                    "document.getElementById('check-panel').dataset.state === 'contact'"
+                    " && document.getElementById('check-button').textContent.trim() === 'Neste'",
+                    timeout=10.0,
+                )
                 pages_page.click("#check-button")
                 self._wait_for_remote_wizard_ready(pages_page)
                 self.assertEqual(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import contextlib
 import errno
 import hashlib
@@ -45,7 +46,10 @@ WINDOWS_BIND_POLL_SECONDS = 0.2
 PROBE_TIMEOUT_SECONDS = 1.5
 READY_WAIT_SECONDS = 5.0
 READY_POLL_SECONDS = 0.05
+EXISTING_TAB_WAIT_SECONDS = 3.5
+PAGES_ACTIVE_WINDOW_SECONDS = 6.0
 REUSE_BROWSER_JOIN_SECONDS = 2.0
+_ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
 
 _PORT_BUSY_ERRNOS = frozenset(
     {
@@ -161,7 +165,7 @@ def _read_marker(root: Path) -> dict[str, Any] | None:
 
 def _probe_status(
     port: int, instance_id: str, *, timeout: float = PROBE_TIMEOUT_SECONDS
-) -> tuple[int | None, dict[str, Any] | None, bool]:
+) -> tuple[int | None, dict[str, Any] | None, bool, bool]:
     """Query local /status with X-Setup-Instance, without proxies or redirects."""
 
     connection = HTTPConnection("127.0.0.1", port, timeout=max(0.1, timeout))
@@ -178,19 +182,20 @@ def _probe_status(
         raw = response.read(4096)
         status = response.status
         local_only = response.getheader("X-Setup-Local-Only") == "1"
+        pages_active = response.getheader("X-Setup-Pages-Active") == "1"
     except (OSError, HTTPException):
-        return None, None, False
+        return None, None, False, False
     finally:
         connection.close()
     if status != 200:
-        return status, None, local_only
+        return status, None, local_only, pages_active
     try:
         body = json.loads(raw)
     except (ValueError, UnicodeDecodeError):
-        return status, None, local_only
+        return status, None, local_only, pages_active
     if not isinstance(body, dict):
-        return status, None, local_only
-    return status, body, local_only
+        return status, None, local_only, pages_active
+    return status, body, local_only, pages_active
 
 
 class SetupServer(ThreadingHTTPServer):
@@ -206,12 +211,21 @@ class SetupServer(ThreadingHTTPServer):
         root_source=None,
         instance_id: str | None = None,
         allow_pages_api: bool = True,
+        on_pages_contact: Callable[[], None] | None = None,
     ):
         self.service = service or SetupService(root, root_source=root_source)
         self.token = secrets.token_urlsafe(32)
         self.instance_id = instance_id or secrets.token_urlsafe(24)
         self.allow_pages_api = allow_pages_api
         self.closing_event = threading.Event()
+        self.pages_contact_event = threading.Event()
+        self.open_wait_event = threading.Event()
+        self.browser_open_done_event = threading.Event()
+        self._pages_contact_lock = threading.Lock()
+        self._pages_contact_notified = False
+        self._last_pages_contact: float | None = None
+        self._browser_open_pending = False
+        self._on_pages_contact = on_pages_contact
         super().__init__(("127.0.0.1", port), Handler)
         self.origin = f"http://127.0.0.1:{self.server_port}"
 
@@ -238,6 +252,30 @@ class SetupServer(ThreadingHTTPServer):
 
     def mark_closing(self) -> None:
         self.closing_event.set()
+        self.open_wait_event.set()
+
+    def set_browser_open_pending(self, pending: bool) -> None:
+        with self._pages_contact_lock:
+            self._browser_open_pending = pending
+
+    def pages_tab_active(self) -> bool:
+        with self._pages_contact_lock:
+            if self._browser_open_pending:
+                return True
+            last = self._last_pages_contact
+        return last is not None and (time.monotonic() - last) < PAGES_ACTIVE_WINDOW_SECONDS
+
+    def note_pages_contact(self) -> None:
+        first_contact = False
+        with self._pages_contact_lock:
+            self._last_pages_contact = time.monotonic()
+            if not self._pages_contact_notified:
+                self._pages_contact_notified = True
+                first_contact = True
+        self.pages_contact_event.set()
+        self.open_wait_event.set()
+        if first_contact and self._on_pages_contact is not None:
+            self._on_pages_contact()
 
     @property
     def closing(self) -> bool:
@@ -345,6 +383,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.closing:
             self._reply(503, {"error": "Oppsettet avsluttes."}, extra_headers=headers)
             return
+        if (
+            origin is None
+            and instance is not None
+            and self.server.allow_pages_api
+            and self.server.pages_tab_active()
+        ):
+            headers["X-Setup-Pages-Active"] = "1"
+        if origin == pages_origin and self.server.allow_pages_api:
+            self.server.note_pages_contact()
         self._reply(
             200,
             {"app": setup_page.STATUS_APP, "protocol": setup_page.STATUS_PROTOCOL},
@@ -410,6 +457,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.closing:
             self._reply(503, {"error": "Oppsettet avsluttes."}, extra_headers=cors_headers)
             return
+        self.server.note_pages_contact()
         self._reply(
             200,
             {"token": self.server.token, "protocol": setup_page.STATUS_PROTOCOL},
@@ -560,6 +608,8 @@ class Handler(BaseHTTPRequestHandler):
                     extra_headers=cors_headers,
                 )
                 return None
+            if self.server.allow_pages_api and origin == pages_origin:
+                self.server.note_pages_contact()
             return cors_headers
         cross_site_root_nav = (
             self.command == "GET"
@@ -701,6 +751,56 @@ class Handler(BaseHTTPRequestHandler):
             )
 
 
+def _windows_vt_enabled(stream: Any) -> bool:
+    """Return True only when a Windows console handle has VT processing enabled."""
+
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return False
+    try:
+        import ctypes
+        import msvcrt
+
+        handle = msvcrt.get_osfhandle(fd)
+        mode = ctypes.c_uint32()
+        kernel32 = ctypes.windll.kernel32
+        if not kernel32.GetConsoleMode(ctypes.c_void_p(handle), ctypes.byref(mode)):
+            return False
+        return bool(mode.value & _ENABLE_VIRTUAL_TERMINAL_PROCESSING)
+    except Exception:
+        return False
+
+
+def _green_dot(stream: Any) -> str:
+    dot = "●"
+    encoding = getattr(stream, "encoding", None)
+    if encoding:
+        try:
+            dot.encode(encoding)
+        except (LookupError, UnicodeEncodeError):
+            dot = "*"
+    isatty = getattr(stream, "isatty", None)
+    use_color = (
+        not os.environ.get("NO_COLOR")
+        and os.environ.get("TERM") != "dumb"
+        and callable(isatty)
+        and bool(isatty())
+    )
+    if use_color and _is_windows():
+        use_color = _windows_vt_enabled(stream)
+    return f"\033[32m{dot}\033[0m" if use_color else dot
+
+
+def _announce_pages_contact(stream: Any) -> None:
+    with contextlib.suppress(OSError):
+        print(
+            f"{_green_dot(stream)} Koblet til oppsettssiden i nettleseren.",
+            file=stream,
+            flush=True,
+        )
+
+
 def _open_url_safely(url: str) -> None:
     try:
         webbrowser.open(url)
@@ -709,18 +809,39 @@ def _open_url_safely(url: str) -> None:
 
 
 def _open_browser_after_ready(
-    port: int, instance_id: str, url: str, closing: threading.Event
+    port: int,
+    instance_id: str,
+    url: str,
+    closing: threading.Event,
+    *,
+    pages_contact: threading.Event | None = None,
+    open_wait_event: threading.Event | None = None,
+    existing_tab_wait: float | None = None,
+    on_done: Callable[[], None] | None = None,
 ) -> None:
-    deadline = time.monotonic() + READY_WAIT_SECONDS
-    while not closing.is_set() and time.monotonic() < deadline:
-        remaining = deadline - time.monotonic()
-        status, body, _ = _probe_status(port, instance_id, timeout=min(1.0, max(0.1, remaining)))
-        if status == 200 and body and body.get("app") == setup_page.STATUS_APP:
-            if not closing.is_set():
-                _open_url_safely(url)
-            return
-        if closing.wait(min(READY_POLL_SECONDS, max(0.0, deadline - time.monotonic()))):
-            return
+    try:
+        deadline = time.monotonic() + READY_WAIT_SECONDS
+        while not closing.is_set() and time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            status, body, _, _ = _probe_status(
+                port, instance_id, timeout=min(1.0, max(0.1, remaining))
+            )
+            if status == 200 and body and body.get("app") == setup_page.STATUS_APP:
+                wait_seconds = (
+                    EXISTING_TAB_WAIT_SECONDS if existing_tab_wait is None else existing_tab_wait
+                )
+                if pages_contact is not None and open_wait_event is not None and wait_seconds > 0:
+                    open_wait_event.wait(timeout=wait_seconds)
+                if not closing.is_set() and not (
+                    pages_contact is not None and pages_contact.is_set()
+                ):
+                    _open_url_safely(url)
+                return
+            if closing.wait(min(READY_POLL_SECONDS, max(0.0, deadline - time.monotonic()))):
+                return
+    finally:
+        if on_done is not None:
+            on_done()
 
 
 def _target_browser_url(origin: str, actual_port: int, *, local: bool) -> str:
@@ -736,6 +857,7 @@ def _bind_server(
     root_source: str | None,
     instance_id: str,
     local: bool = False,
+    on_pages_contact: Callable[[], None] | None = None,
 ) -> tuple[SetupServer, bool]:
     """Bind SetupServer, retrying the fixed port on Windows before falling back to port 0."""
 
@@ -748,6 +870,7 @@ def _bind_server(
                 root_source=root_source,
                 instance_id=instance_id,
                 allow_pages_api=not local and port == fixed_port,
+                on_pages_contact=on_pages_contact,
             ),
             False,
         )
@@ -761,6 +884,7 @@ def _bind_server(
                     root_source=root_source,
                     instance_id=instance_id,
                     allow_pages_api=not local,
+                    on_pages_contact=on_pages_contact,
                 ),
                 False,
             )
@@ -777,6 +901,7 @@ def _bind_server(
                     root_source=root_source,
                     instance_id=instance_id,
                     allow_pages_api=False,
+                    on_pages_contact=on_pages_contact,
                 ),
                 True,
             )
@@ -802,7 +927,7 @@ def _reuse_running(
         marker = _read_marker(root)
         if marker is not None:
             remaining = max(0.1, deadline - time.monotonic())
-            status, body, running_local_only = _probe_status(
+            status, body, running_local_only, running_pages_active = _probe_status(
                 marker["port"],
                 marker["instance"],
                 timeout=min(PROBE_TIMEOUT_SECONDS, remaining),
@@ -846,11 +971,12 @@ def _reuse_running(
                         running_port,
                         local=local or port == 0 or running_local_only,
                     )
-                    opener = threading.Thread(
-                        target=_open_url_safely, args=(target_url,), daemon=True
-                    )
-                    opener.start()
-                    opener.join(timeout=REUSE_BROWSER_JOIN_SECONDS)
+                    if not (target_url == setup_page.PAGES_URL and running_pages_active):
+                        opener = threading.Thread(
+                            target=_open_url_safely, args=(target_url,), daemon=True
+                        )
+                        opener.start()
+                        opener.join(timeout=REUSE_BROWSER_JOIN_SECONDS)
                 return 0
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -908,6 +1034,7 @@ def serve(
         refresh_stored_defaults(root)
 
         instance_id = secrets.token_urlsafe(24)
+        output_stream = sys.stdout
         try:
             server, fell_back = _bind_server(
                 root,
@@ -915,6 +1042,7 @@ def serve(
                 root_source=root_source,
                 instance_id=instance_id,
                 local=local,
+                on_pages_contact=lambda: _announce_pages_contact(output_stream),
             )
         except _PortBusyError:
             print(
@@ -951,11 +1079,26 @@ def serve(
 
                 if open_browser:
                     target_url = _target_browser_url(active.origin, actual_port, local=local)
+                    wait_for_tab = target_url == setup_page.PAGES_URL and active.allow_pages_api
+                    if wait_for_tab:
+                        active.set_browser_open_pending(True)
+
+                    def _finish_browser_open() -> None:
+                        active.set_browser_open_pending(False)
+                        active.browser_open_done_event.set()
+
                     threading.Thread(
                         target=_open_browser_after_ready,
                         args=(actual_port, instance_id, target_url, active.closing_event),
+                        kwargs={
+                            "pages_contact": active.pages_contact_event if wait_for_tab else None,
+                            "open_wait_event": active.open_wait_event if wait_for_tab else None,
+                            "on_done": _finish_browser_open,
+                        },
                         daemon=True,
                     ).start()
+                else:
+                    active.browser_open_done_event.set()
                 try:
                     active.serve_forever(poll_interval=0.2)
                 except KeyboardInterrupt:

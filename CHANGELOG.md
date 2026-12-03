@@ -27,8 +27,10 @@
   `familiekilder-mcp setup`. Hele veiviseren kjører nå direkte på den faste
   oppsettssiden og snakker med den lokale prosessen på `http://127.0.0.1:28417`.
   Stopper prosessen, bytter samme fane sømløst til beskjeden som starter
-  oppsettet på nytt uten `pip`, og kobler til igjen i samme fane når du klikker
-  «Prøv igjen» etter at prosessen er tilbake. Den lokale serveren gir fortsatt
+  oppsettet på nytt uten `pip`, og oppdager automatisk når prosessen svarer
+  igjen når lokal tilgang er gitt (grønn prikk både på oppsettssiden og i
+  terminalen, med knappen «Neste» inn til tjenestene, og beste-innsats
+  gjenbruk av den åpne fanen i stedet for nytt nettleservindu). Den lokale serveren gir fortsatt
   hele veiviseren lokalt på `http://127.0.0.1:28417/` som reserve for Safari,
   avslått lokal tilgang, `--local` og opptatt port.
   - Nye valg og oppførsel i `setup`: `--local` åpner veiviseren direkte lokalt

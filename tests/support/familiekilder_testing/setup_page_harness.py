@@ -368,6 +368,22 @@ class WizardProcess:
             f"STDOUT:\n{self.stdout_text}\nSTDERR:\n{self.stderr_text}"
         )
 
+    def wait_for_stdout(self, text: str, *, timeout: float = 10.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if text in self.stdout_text:
+                return
+            if self.process.poll() is not None:
+                self._stdout_done.wait(timeout=2)
+                if text in self.stdout_text:
+                    return
+                break
+            time.sleep(0.05)
+        raise AssertionError(
+            f"Wizard never printed {text!r} within {timeout}s.\n"
+            f"STDOUT:\n{self.stdout_text}\nSTDERR:\n{self.stderr_text}"
+        )
+
     def kill(self) -> None:
         if self.process.poll() is None:
             self.process.kill()
@@ -394,6 +410,7 @@ def spawn_cli_wizard(
     cli_args: Sequence[str] = (),
     setup_port: int | None = None,
     browser_log: Path | None = None,
+    opener_done_log: Path | None = None,
     status_log: Path | None = None,
     fake_hoopit: bool = False,
     unmodified_cli: bool = False,
@@ -432,6 +449,8 @@ def spawn_cli_wizard(
             command.extend(["--setup-port", str(setup_port)])
         if browser_log is not None:
             command.extend(["--browser-log", str(browser_log)])
+        if opener_done_log is not None:
+            command.extend(["--opener-done-log", str(opener_done_log)])
         if status_log is not None:
             command.extend(["--status-log", str(status_log)])
         if fake_hoopit:
@@ -486,6 +505,17 @@ def wait_for_browser_url(
     raise AssertionError(f"webbrowser.open was not called within {timeout}s (log={browser_log})")
 
 
+def wait_for_opener_done(opener_done_log: Path, *, timeout: float = 15.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if opener_done_log.exists() and opener_done_log.read_text(encoding="utf-8").strip():
+            return
+        time.sleep(0.05)
+    raise AssertionError(
+        f"browser opener decision did not complete within {timeout}s (log={opener_done_log})"
+    )
+
+
 def read_status_log(status_log: Path) -> list[dict[str, Any]]:
     if not status_log.exists():
         return []
@@ -501,6 +531,7 @@ def _run_launcher(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--support-dir", type=Path, required=True)
     parser.add_argument("--setup-port", type=int, default=None)
     parser.add_argument("--browser-log", type=Path, default=None)
+    parser.add_argument("--opener-done-log", type=Path, default=None)
     parser.add_argument("--status-log", type=Path, default=None)
     parser.add_argument("--fake-hoopit", action="store_true")
     parser.add_argument("cli_args", nargs=argparse.REMAINDER)
@@ -565,6 +596,20 @@ def _run_launcher(argv: Sequence[str] | None = None) -> int:
             return True
 
         webbrowser.open = capture_open
+
+    if args.opener_done_log is not None:
+        opener_done_path = args.opener_done_log
+        original_open_after_ready = setup_web._open_browser_after_ready
+
+        def wrapped_open_after_ready(*open_args: Any, **open_kwargs: Any) -> None:
+            try:
+                original_open_after_ready(*open_args, **open_kwargs)
+            finally:
+                with opener_done_path.open("a", encoding="utf-8") as handle:
+                    handle.write("done\n")
+                    handle.flush()
+
+        setup_web._open_browser_after_ready = wrapped_open_after_ready
 
     if args.fake_hoopit:
         from familiekilder_testing import hoopit as fake_hoopit

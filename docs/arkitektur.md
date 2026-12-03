@@ -163,9 +163,14 @@ fast port `28417` på `127.0.0.1` (`SETUP_PORT` i
 oppsettssiden `https://familiekilder.github.io/familiekilder-mcp/oppsett/`
 (publisert fra `pages/` med GitHub Pages). Selve veiviseren kjører direkte på
 denne siden og snakker med `http://127.0.0.1:28417` på brukerens egen maskin.
-Stopper den lokale prosessen, bytter samme fane tilbake til beskjeden som
-starter oppsettet igjen uten ny `pip`-installasjon, og kobler til igjen i samme
-fane når brukeren klikker «Prøv igjen» etter at serveren svarer igjen.
+Stopper den lokale prosessen, bytter samme fane tilbake til installasjons- og
+oppstartsbeskjeden og spør `/status` i bakgrunnen når nettleseren melder at
+lokal tilgang er gitt (`granted`). Når den lokale serveren starter igjen, venter
+den kort på en aktiv oppsettssidefane før den åpner nettleseren: svarer fanen i
+tide (beste innsats; sovende bakgrunnsfaner eller manglende tillatelse faller
+tilbake til vanlig nettleseråpning), åpnes ingen ny fane, terminalen skriver en
+grønn koblingslinje, og den åpne fanen bytter til grønn kontaktstatus med
+knappen «Neste» inn til veiviseren.
 Innlogginger og økter lagres fortsatt bare lokalt på maskinen;
 nettleserinnlogging åpnes i et eget lokalt vindu.
 

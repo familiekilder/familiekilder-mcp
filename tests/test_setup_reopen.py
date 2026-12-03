@@ -982,6 +982,150 @@ class ServeLifecycleAndOrderTests(SetupReopenCase):
         self.assertFalse(serve_mock.call_args.kwargs["open_browser"])
         self.assertTrue(serve_mock.call_args.kwargs["local"])
 
+    def test_existing_pages_tab_suppresses_browser_open_and_logs_connection_once(self) -> None:
+        opened: list[str] = []
+        stdout = io.StringIO()
+        servers: list[setup_web.SetupServer] = []
+        real_server_cls = setup_web.SetupServer
+
+        class _CapturingServer(real_server_cls):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                servers.append(self)
+
+        def pages_status_request(port: int) -> int:
+            connection = HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                connection.request(
+                    "GET",
+                    setup_page.STATUS_PATH,
+                    headers={
+                        "Host": f"127.0.0.1:{port}",
+                        "Origin": setup_page.PAGES_ORIGIN,
+                        "Sec-Fetch-Site": "cross-site",
+                    },
+                )
+                response = connection.getresponse()
+                response.read()
+                return response.status
+            finally:
+                connection.close()
+
+        def pages_session_request(port: int) -> int:
+            connection = HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                connection.request(
+                    "POST",
+                    setup_page.SESSION_PATH,
+                    body=b"{}",
+                    headers={
+                        "Host": f"127.0.0.1:{port}",
+                        "Origin": setup_page.PAGES_ORIGIN,
+                        "Sec-Fetch-Site": "cross-site",
+                        "Sec-Fetch-Mode": "cors",
+                        "Sec-Fetch-Dest": "empty",
+                        "Content-Type": "application/json",
+                    },
+                )
+                response = connection.getresponse()
+                response.read()
+                return response.status
+            finally:
+                connection.close()
+
+        with (
+            patch.object(setup_page, "SETUP_PORT", self.fixed_port),
+            patch.object(setup_web, "EXISTING_TAB_WAIT_SECONDS", 1.0),
+            patch.object(setup_web, "SetupServer", _CapturingServer),
+            patch("webbrowser.open", side_effect=lambda url: opened.append(url) or True),
+        ):
+            thread = threading.Thread(
+                target=lambda: self._run_into(stdout, self.root, port=None, open_browser=True),
+                daemon=True,
+            )
+            thread.start()
+            wait_for_status(self.fixed_port)
+            try:
+                # Simulated open Pages tab polling /status immediately after startup.
+                self.assertEqual(pages_status_request(self.fixed_port), 200)
+                self.assertEqual(pages_status_request(self.fixed_port), 200)
+                self.assertEqual(pages_session_request(self.fixed_port), 200)
+                # Synchronize deterministically on completion of the browser-open decision.
+                self.assertEqual(len(servers), 1)
+                self.assertTrue(servers[0].browser_open_done_event.wait(timeout=10.0))
+                self.assertEqual(opened, [])
+
+                # Re-running setup while the Pages tab is active must also reuse it without opening.
+                reuse_stdout = io.StringIO()
+                with contextlib.redirect_stdout(reuse_stdout):
+                    reuse_code = setup_web.serve(
+                        self.root, port=None, open_browser=True, local=False
+                    )
+                self.assertEqual(reuse_code, 0)
+                self.assertEqual(opened, [])
+            finally:
+                close_wizard(self.fixed_port)
+                thread.join(timeout=10)
+
+        printed = stdout.getvalue()
+        self.assertEqual(printed.count("Koblet til oppsettssiden i nettleseren."), 1)
+        self.assertIn("● Koblet til oppsettssiden i nettleseren.", printed)
+
+    def test_green_dot_respects_tty_no_color_stream_encoding_and_windows_vt_mode(self) -> None:
+        class _FakeStream:
+            def __init__(self, *, tty: bool, encoding: str) -> None:
+                self._tty = tty
+                self.encoding = encoding
+
+            def isatty(self) -> bool:
+                return self._tty
+
+        with (
+            patch.dict(os.environ, {"TERM": "xterm-256color"}, clear=False),
+            patch.object(setup_web, "_is_windows", return_value=False),
+        ):
+            os.environ.pop("NO_COLOR", None)
+            self.assertEqual(
+                setup_web._green_dot(_FakeStream(tty=True, encoding="utf-8")),
+                "\033[32m●\033[0m",
+            )
+            self.assertEqual(
+                setup_web._green_dot(_FakeStream(tty=False, encoding="utf-8")),
+                "●",
+            )
+            self.assertEqual(
+                setup_web._green_dot(_FakeStream(tty=False, encoding="cp1252")),
+                "*",
+            )
+        with (
+            patch.dict(os.environ, {"NO_COLOR": "1", "TERM": "xterm-256color"}, clear=False),
+            patch.object(setup_web, "_is_windows", return_value=False),
+        ):
+            self.assertEqual(
+                setup_web._green_dot(_FakeStream(tty=True, encoding="utf-8")),
+                "●",
+            )
+        # On Windows, console VT mode (not env vars like WT_SESSION/TERM) controls ANSI output.
+        with (
+            patch.dict(
+                os.environ,
+                {"WT_SESSION": "1", "TERM": "xterm-256color"},
+                clear=False,
+            ),
+            patch.object(setup_web, "_is_windows", return_value=True),
+        ):
+            os.environ.pop("NO_COLOR", None)
+            with patch.object(setup_web, "_windows_vt_enabled", return_value=False):
+                self.assertEqual(
+                    setup_web._green_dot(_FakeStream(tty=True, encoding="utf-8")),
+                    "●",
+                )
+            with patch.object(setup_web, "_windows_vt_enabled", return_value=True):
+                self.assertEqual(
+                    setup_web._green_dot(_FakeStream(tty=True, encoding="utf-8")),
+                    "\033[32m●\033[0m",
+                )
+
 
 class SubprocessReopenTests(SetupReopenCase):
     """Real multi-process tests: concurrent empty-root startup and hard-stop with open sockets."""
@@ -1022,11 +1166,32 @@ class SubprocessReopenTests(SetupReopenCase):
         self.assertIsNone(winner.poll(), "winner must remain running")
         wait_for_status(self.fixed_port)
 
+        # Wait for the winner's single browser open and assert concurrent startup coalesced to 1 open.
+        open_deadline = time.monotonic() + 15.0
+        opened_urls: list[str] = []
+        while time.monotonic() < open_deadline:
+            if browser_log.exists():
+                opened_urls = [
+                    line.strip()
+                    for line in browser_log.read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                ]
+                if opened_urls:
+                    break
+            time.sleep(0.05)
+        self.assertEqual(opened_urls, [setup_page.PAGES_URL])
+
         close_wizard(self.fixed_port)
         winner_out, winner_err = winner.communicate(timeout=10)
         self.assertEqual(winner.returncode, 0, f"stdout={winner_out!r} stderr={winner_err!r}")
         self.assertIn(f"Åpne lokalt oppsett: http://127.0.0.1:{self.fixed_port}", winner_out)
         self.assertFalse(setup_web.marker_path(empty_root).exists())
+        final_opens = [
+            line.strip()
+            for line in browser_log.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(final_opens, [setup_page.PAGES_URL])
 
     def test_hard_kill_with_open_connection_and_immediate_reopen_on_same_port(self) -> None:
         p1 = self.track(spawn_wizard(self.fixed_port, self.root, self.home, open_browser=False))
