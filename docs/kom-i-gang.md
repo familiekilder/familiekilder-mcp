@@ -37,17 +37,21 @@ hvis noe går galt. Si gjerne fra under **Issues**, også når det virker.
 
 ### Rask installasjon
 
-Kjør kommandoen i terminalen i mappen der du vil ha `familiekilder-mcp`. Skriptet
-kontrollerer at Python 3.11 eller nyere finnes, laster ned kildekoden til
-`./familiekilder-mcp`, setter opp `.private/venv` og starter den lokale
-veiviseren. Har du allerede oppsettssiden åpen i nettleseren med tillatt lokal
-tilgang (velg **Koble til** og **Tillat** først), oppdager den åpne fanen
-vanligvis serveren innen et par sekunder — da åpnes det ikke noe nytt vindu,
-både nettleseren og terminalen viser grønn prikk, og du trykker **Neste**. Hvis
-ingen fane svarer i tide (for eksempel hvis fanen sover i bakgrunnen eller
-mangler lokal tilgang), åpnes oppsettssiden i nettleseren som før. Kjører du den
-samme kommandoen igjen fra samme mappe senere, starter den veiviseren rett fra
-mappen som finnes, uten å laste ned på nytt.
+Kjør kommandoen i terminalen i en mappe du selv kontrollerer (for eksempel
+hjemmemappen din). Skriptet kontrollerer at Python 3.11 eller nyere finnes,
+laster ned kildekoden til `./familiekilder-mcp`, setter opp `.private/venv` og
+starter den lokale veiviseren. Har du allerede oppsettssiden åpen i nettleseren
+med tillatt lokal tilgang (velg **Koble til** og **Tillat** først), oppdager den
+åpne fanen vanligvis serveren innen et par sekunder — da åpnes det ikke noe nytt
+vindu, både nettleseren og terminalen viser grønn prikk, og du trykker
+**Neste**. Hvis ingen fane svarer i tide (for eksempel hvis fanen sover i
+bakgrunnen eller mangler lokal tilgang), åpnes oppsettssiden i nettleseren som
+før. Kjører du den samme kommandoen igjen fra samme mappe senere, starter den
+veiviseren rett fra installasjonen den selv laget, uten å laste ned på nytt og
+uten spørsmål. Ligger det allerede en `familiekilder-mcp`-mappe der som skriptet
+ikke kjenner igjen, spør det først før det kjører noe i den: svar `j` bare hvis
+du installerte mappen selv (uten terminal brukes
+`FAMILIEKILDER_REUSE_EXISTING=1`).
 
 **macOS og Linux:**
 

@@ -145,6 +145,165 @@ if data.get("project", {}).get("name") != "familiekilder-mcp":
 PY
 }
 
+manage_install_provenance() {
+  python_bin="$1"
+  action="$2"
+  target_dir="$3"
+  "$python_bin" -I - "$action" "$target_dir" <<'PY'
+from pathlib import Path
+import hmac
+import json
+import os
+import secrets
+import stat
+import sys
+
+action = sys.argv[1]
+target = Path(sys.argv[2])
+uid = os.geteuid()
+
+def is_owned_real_dir(path: Path) -> bool:
+    try:
+        meta = path.lstat()
+    except OSError:
+        return False
+    return (not stat.S_ISLNK(meta.st_mode)) and stat.S_ISDIR(meta.st_mode) and meta.st_uid == uid
+
+def is_owned_real_file(path: Path) -> bool:
+    try:
+        meta = path.lstat()
+    except OSError:
+        return False
+    return (not stat.S_ISLNK(meta.st_mode)) and stat.S_ISREG(meta.st_mode) and meta.st_uid == uid
+
+def is_private_mode(path: Path) -> bool:
+    return (path.lstat().st_mode & 0o077) == 0
+
+def state_dir_path() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "familiekilder-mcp"
+    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".local" / "share"
+    return base / "familiekilder-mcp"
+
+def write_private_atomic(path: Path, text: str) -> None:
+    if path.is_symlink() or (path.exists() and not is_owned_real_file(path)):
+        raise SystemExit(1)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+try:
+    if not (
+        is_owned_real_dir(target)
+        and is_owned_real_dir(target / "scripts")
+        and is_owned_real_file(target / "scripts" / "setup.py")
+        and is_owned_real_file(target / "pyproject.toml")
+    ):
+        raise SystemExit(1)
+    if (target.lstat().st_mode & 0o002) != 0 or ((target / "scripts").lstat().st_mode & 0o002) != 0:
+        raise SystemExit(1)
+
+    canonical = str(target.resolve())
+    state_dir = state_dir_path()
+    state_file = state_dir / "installer-state.json"
+    private_dir = target / ".private"
+    id_file = private_dir / "install-id"
+
+    if action == "verify":
+        if not (
+            is_owned_real_dir(private_dir)
+            and is_private_mode(private_dir)
+            and is_owned_real_file(id_file)
+            and is_private_mode(id_file)
+            and is_owned_real_dir(state_dir)
+            and is_owned_real_file(state_file)
+            and is_private_mode(state_file)
+        ):
+            raise SystemExit(1)
+        actual_id = id_file.read_text(encoding="utf-8").strip()
+        payload = json.loads(state_file.read_text(encoding="utf-8"))
+        installs = payload.get("installs") if isinstance(payload, dict) else None
+        expected_id = installs.get(canonical) if isinstance(installs, dict) else None
+        if (
+            not isinstance(expected_id, str)
+            or len(expected_id) != 64
+            or any(ch not in "0123456789abcdef" for ch in expected_id)
+            or not hmac.compare_digest(expected_id, actual_id)
+        ):
+            raise SystemExit(1)
+        raise SystemExit(0)
+
+    if action == "record":
+        os.umask(0o077)
+        if not private_dir.exists() and not private_dir.is_symlink():
+            private_dir.mkdir(mode=0o700)
+        if not is_owned_real_dir(private_dir):
+            raise SystemExit(1)
+        os.chmod(private_dir, 0o700)
+
+        state_dir.mkdir(parents=True, exist_ok=True)
+        if not is_owned_real_dir(state_dir):
+            raise SystemExit(1)
+
+        installs = {}
+        if state_file.exists() or state_file.is_symlink():
+            if not is_owned_real_file(state_file):
+                raise SystemExit(1)
+            try:
+                existing = json.loads(state_file.read_text(encoding="utf-8"))
+                if isinstance(existing, dict) and isinstance(existing.get("installs"), dict):
+                    installs = {
+                        k: v
+                        for k, v in existing["installs"].items()
+                        if isinstance(k, str) and isinstance(v, str)
+                    }
+            except Exception:
+                installs = {}
+
+        install_id = secrets.token_hex(32)
+        write_private_atomic(id_file, install_id + "\n")
+        installs[canonical] = install_id
+        write_private_atomic(
+            state_file,
+            json.dumps({"version": 1, "installs": installs}, indent=2, sort_keys=True) + "\n",
+        )
+        raise SystemExit(0)
+except SystemExit:
+    raise
+except Exception:
+    raise SystemExit(1) from None
+raise SystemExit(1)
+PY
+}
+
+confirm_existing_install() {
+  if [ "${FAMILIEKILDER_REUSE_EXISTING:-}" = "1" ]; then
+    return 0
+  fi
+  printf 'Mappen %s finnes allerede.\nStarte oppsettet derfra? Svar j bare hvis du installerte den selv. [j/N] ' "$1" >&2
+  answer=""
+  # The script itself may arrive on stdin (curl | sh), so the answer is read from the terminal.
+  if ! { read -r answer </dev/tty; } 2>/dev/null; then
+    printf '\n' >&2
+    return 1
+  fi
+  case "$answer" in
+    j | J | ja | Ja | JA) return 0 ;;
+  esac
+  return 1
+}
+
 extract_and_install() {
   python_bin="$1"
   archive_path="$2"
@@ -208,6 +367,9 @@ with tarfile.open(archive_path, "r:gz") as archive:
 
 if not (root_dir / "scripts" / "setup.py").is_file():
     raise SystemExit("Arkivet mangler scripts/setup.py.")
+os.chmod(root_dir, 0o755)
+if (root_dir / "scripts").is_dir():
+    os.chmod(root_dir / "scripts", 0o755)
 
 def atomic_rename_noreplace(src: Path, dst: Path) -> None:
     src_b = os.fsencode(src)
@@ -280,6 +442,12 @@ main() {
     if ! validate_existing_install "$python_bin" "$target_dir"; then
       fail "Mappen $TARGET_NAME finnes allerede, men ser ikke ut som en familiekilder-mcp-installasjon. Kjør kommandoen fra en annen mappe."
     fi
+    if ! manage_install_provenance "$python_bin" verify "$target_dir" >/dev/null 2>&1; then
+      if ! confirm_existing_install "$target_dir"; then
+        fail "Bruker ikke den eksisterende mappen $TARGET_NAME. Svar j for å starte den, eller kjør kommandoen fra en annen mappe for en ny installasjon. Uten terminal: sett FAMILIEKILDER_REUSE_EXISTING=1."
+      fi
+      manage_install_provenance "$python_bin" record "$target_dir" >/dev/null 2>&1 || true
+    fi
     venv_python="$target_dir/.private/venv/bin/python"
     if [ ! -L "$target_dir/.private" ] && [ ! -L "$target_dir/.private/venv" ] && [ ! -L "$target_dir/.private/venv/bin" ] && [ -x "$venv_python" ]; then
       if "$venv_python" -I -c 'import familiekilder.source_cli' >/dev/null 2>&1; then
@@ -312,6 +480,7 @@ main() {
 
   extracted_dir="$STAGE_DIR/root"
   extract_and_install "$python_bin" "$archive_file" "$extracted_dir" "$target_dir" || fail "Kunne ikke pakke ut eller plassere kildekoden."
+  manage_install_provenance "$python_bin" record "$target_dir" >/dev/null 2>&1 || true
 
   cleanup
   STAGE_DIR=""

@@ -162,6 +162,154 @@ function Invoke-FamiliekilderInstall {
         }
     }
 
+    function Invoke-InstallProvenance([string]$PythonExe, [string]$Action, [string]$Directory) {
+        $provenanceCode = @'
+from pathlib import Path
+import hmac
+import json
+import os
+import secrets
+import stat
+import sys
+
+action = sys.argv[1]
+target = Path(sys.argv[2])
+reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+def is_real_dir(path: Path) -> bool:
+    try:
+        meta = path.lstat()
+    except OSError:
+        return False
+    attrs = getattr(meta, "st_file_attributes", 0)
+    return (not stat.S_ISLNK(meta.st_mode)) and ((attrs & reparse_flag) == 0) and stat.S_ISDIR(meta.st_mode)
+
+def is_real_file(path: Path) -> bool:
+    try:
+        meta = path.lstat()
+    except OSError:
+        return False
+    attrs = getattr(meta, "st_file_attributes", 0)
+    return (not stat.S_ISLNK(meta.st_mode)) and ((attrs & reparse_flag) == 0) and stat.S_ISREG(meta.st_mode)
+
+def state_dir_path() -> Path:
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    base = Path(local) if local and Path(local).is_absolute() else Path.home() / "AppData" / "Local"
+    return base / "familiekilder-mcp"
+
+def write_atomic(path: Path, text: str) -> None:
+    if path.exists() and not is_real_file(path):
+        raise SystemExit(1)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+try:
+    if not (
+        is_real_dir(target)
+        and is_real_dir(target / "scripts")
+        and is_real_file(target / "scripts" / "setup.py")
+        and is_real_file(target / "pyproject.toml")
+    ):
+        raise SystemExit(1)
+
+    canonical = os.path.normcase(str(target.resolve()))
+    state_dir = state_dir_path()
+    state_file = state_dir / "installer-state.json"
+    private_dir = target / ".private"
+    id_file = private_dir / "install-id"
+
+    if action == "verify":
+        if not (
+            is_real_dir(private_dir)
+            and is_real_file(id_file)
+            and is_real_dir(state_dir)
+            and is_real_file(state_file)
+        ):
+            raise SystemExit(1)
+        actual_id = id_file.read_text(encoding="utf-8").strip()
+        payload = json.loads(state_file.read_text(encoding="utf-8"))
+        installs = payload.get("installs") if isinstance(payload, dict) else None
+        expected_id = installs.get(canonical) if isinstance(installs, dict) else None
+        if (
+            not isinstance(expected_id, str)
+            or len(expected_id) != 64
+            or any(ch not in "0123456789abcdef" for ch in expected_id)
+            or not hmac.compare_digest(expected_id, actual_id)
+        ):
+            raise SystemExit(1)
+        raise SystemExit(0)
+
+    if action == "record":
+        if not private_dir.exists():
+            private_dir.mkdir()
+        if not is_real_dir(private_dir):
+            raise SystemExit(1)
+
+        state_dir.mkdir(parents=True, exist_ok=True)
+        if not is_real_dir(state_dir):
+            raise SystemExit(1)
+
+        installs = {}
+        if state_file.exists():
+            if not is_real_file(state_file):
+                raise SystemExit(1)
+            try:
+                existing = json.loads(state_file.read_text(encoding="utf-8"))
+                if isinstance(existing, dict) and isinstance(existing.get("installs"), dict):
+                    installs = {
+                        k: v
+                        for k, v in existing["installs"].items()
+                        if isinstance(k, str) and isinstance(v, str)
+                    }
+            except Exception:
+                installs = {}
+
+        install_id = secrets.token_hex(32)
+        write_atomic(id_file, install_id + "\n")
+        installs[canonical] = install_id
+        write_atomic(
+            state_file,
+            json.dumps({"version": 1, "installs": installs}, indent=2, sort_keys=True) + "\n",
+        )
+        raise SystemExit(0)
+except SystemExit:
+    raise
+except Exception:
+    raise SystemExit(1) from None
+raise SystemExit(1)
+'@
+        try {
+            $global:LASTEXITCODE = $null
+            $provenanceCode | & $PythonExe -I - $Action $Directory *> $null
+            return ($LASTEXITCODE -eq 0)
+        } catch {
+            return $false
+        }
+    }
+
+    function Confirm-ExistingInstall([string]$Directory) {
+        if ($env:FAMILIEKILDER_REUSE_EXISTING -eq '1') {
+            return $true
+        }
+        try {
+            if ([Console]::IsInputRedirected) {
+                return $false
+            }
+            $answer = Read-Host "Mappen $Directory finnes allerede. Starte oppsettet derfra? Svar j bare hvis du installerte den selv. [j/N]"
+        } catch {
+            return $false
+        }
+        return ([string]$answer).Trim() -match '^(j|ja)$'
+    }
+
     if (Test-Path -LiteralPath $targetDir) {
         if (Test-IsReparsePoint $targetDir) {
             Set-ExitAndFail "$targetName kan ikke v${ae}re en symbolsk lenke."
@@ -193,6 +341,13 @@ function Invoke-FamiliekilderInstall {
         if (-not (Test-ExistingInstall $pythonExe $targetDir)) {
             Set-ExitAndFail "Mappen $targetName finnes allerede, men ser ikke ut som en familiekilder-mcp-installasjon. Kj${oe}r kommandoen fra en annen mappe."
             return
+        }
+        if (-not (Invoke-InstallProvenance $pythonExe 'verify' $targetDir)) {
+            if (-not (Confirm-ExistingInstall $targetDir)) {
+                Set-ExitAndFail "Bruker ikke den eksisterende mappen $targetName. Svar j for ${aa} starte den, eller kj${oe}r kommandoen fra en annen mappe for en ny installasjon. Uten terminal: sett FAMILIEKILDER_REUSE_EXISTING=1."
+                return
+            }
+            Invoke-InstallProvenance $pythonExe 'record' $targetDir | Out-Null
         }
 
         $privateDir = Join-Path $targetDir '.private'
@@ -331,6 +486,8 @@ except OSError as exc:
             Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+
+    Invoke-InstallProvenance $pythonExe 'record' $targetDir | Out-Null
 
     $setupScript = Join-Path $targetDir 'scripts\setup.py'
     $global:LASTEXITCODE = $null
