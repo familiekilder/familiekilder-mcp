@@ -1,10 +1,10 @@
 name: Kontroller pakken
 
 on:
-  # Only main: a sync or release also pushes a tag to the same commit, and a
-  # second run would test nothing new.
+  # main and next: next tests a staged export on Linux and Windows before main
+  # is fast-forwarded; tags point to the same commit and need no second run.
   push:
-    branches: [main]
+    branches: [main, next]
   pull_request:
   workflow_dispatch:
 

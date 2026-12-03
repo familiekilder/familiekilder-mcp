@@ -300,10 +300,14 @@ def main(arguments=None):
     parser.add_argument('--jobs', type=int, default=default_jobs())
     parser.add_argument('--timeout', type=int, default=FILE_TIMEOUT_SECONDS,
                         help='Sekunder per fil')
+    parser.add_argument('--retry-failed', type=int, default=0,
+                        help='Kjør feilede filer på nytt én og én opptil N ganger')
     parser.add_argument('--python', default=sys.executable)
     options = parser.parse_args(arguments)
     if options.jobs < 1:
         parser.error('--jobs må være minst 1')
+    if options.retry_failed < 0:
+        parser.error('--retry-failed må være minst 0')
 
     # Largest first: long files should not start last and stretch the run.
     files = sorted(options.files, key=lambda path: path.stat().st_size, reverse=True)
@@ -336,6 +340,36 @@ def main(arguments=None):
         pool.shutdown(wait=True, cancel_futures=True)
     print()
 
+    flaky = []
+    if options.retry_failed > 0:
+        retry_indices = [index for index, item in enumerate(results) if item['failure']]
+        if retry_indices:
+            retry_completed = False
+            try:
+                for index in retry_indices:
+                    original = results[index]
+                    for attempt in range(1, options.retry_failed + 1):
+                        print(f"Kjører {original['path'].name} på nytt ({attempt}/{options.retry_failed})...",
+                              flush=True)
+                        retried = run_file(original['path'], options.python, run, options.timeout)
+                        if retried['failure'] is None:
+                            print(f"\n===== FLAKY {original['path'].name} (første forsøk: "
+                                  f"{original['failure']})\n{original['output']}")
+                            results[index] = retried
+                            flaky.append(original['path'].name)
+                            break
+                        results[index] = retried
+                retry_completed = True
+            except KeyboardInterrupt:
+                print('\nAvbrutt', file=sys.stderr)
+                return 130
+            finally:
+                if not retry_completed:
+                    for name in ('SIGINT', 'SIGTERM', 'SIGHUP'):
+                        if hasattr(signal, name):
+                            signal.signal(getattr(signal, name), signal.SIG_IGN)
+                    run.stop()
+
     failed = sorted((item for item in results if item['failure']),
                     key=lambda item: item['path'].name)
     for item in failed:
@@ -346,6 +380,8 @@ def main(arguments=None):
     skipped = sum(item['skipped'] for item in results)
     print(f'{tests} tester i {len(results)} filer på {time.monotonic() - started:.1f} sekunder, '
           f'{skipped} hoppet over, {options.jobs} samtidige')
+    if flaky:
+        print('FLAKY: ' + ', '.join(sorted(flaky)))
     if failed:
         print('FEILET: ' + ', '.join(item['path'].name for item in failed))
         return 1

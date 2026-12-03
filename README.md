@@ -69,6 +69,11 @@ Flere eksempler: [prompter som virker](docs/oppskrifter.md).
 - Du kjører serveren selv, lokalt eller på [Fly.io](docs/alltid-pa.md).
 - Alle koblinger unntatt [Hoopit](docs/hoopit-ingestion.md) er uoffisielle og kan slutte å virke.
 
+## Personvern
+
+- Vær bevisst på hvilken AI-leverandør du velger å koble familiekildene til.
+- Sjekk selv hos leverandøren at du har slått av trening på samtalene dine. Da er eksponeringen på nivå med å bruke andre tjenester som Google og iCloud.
+
 ## Hvorfor åpen kildekode
 
 Mange foreldre som programmerer, har laget dette selv, så det er bedre å vedlikeholde én åpen løsning der alle kan lese koden for innlogginger og personopplysninger. Målet er at tjenestene selv tilbyr foreldre skikkelig innlogging og datautveksling. Har du laget din egen løsning eller vil [bidra](CONTRIBUTING.md), er du velkommen.
