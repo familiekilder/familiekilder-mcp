@@ -2,7 +2,7 @@
 
 [![Kontroll](https://github.com/familiekilder/familiekilder-mcp/actions/workflows/check.yml/badge.svg)](https://github.com/familiekilder/familiekilder-mcp/actions/workflows/check.yml)
 
-En MCP-server som lar Claude eller ChatGPT lese beskjeder, aktiviteter og vedlegg fra skole, barnehage og fritidsaktiviteter.
+En MCP-server som lar Claude eller ChatGPT (Codex) lese beskjeder, aktiviteter og vedlegg fra skole, barnehage og fritidsaktiviteter.
 
 <!-- Tjenestelisten er hentet fra sources.REGISTRY. -->
 Støtter Vigilo, Skolemelding, Spond, Hoopit, IST Home og Flyt.
@@ -38,7 +38,7 @@ flowchart TD
 
 1. **Først:** du kobler til tjenestene du bruker. Veiviseren åpner et nettleservindu der du logger inn, med BankID der tjenesten krever det. For Hoopit lager du et tilgangstoken selv. Innloggingene lagres på datamaskinen din. De varer ikke evig, så av og til må du logge inn på nytt.
 2. **Når du spør:** assistenten ber familiekilder-mcp om beskjeder, aktiviteter eller vedlegg. Serveren henter dem fra tjenestene med innloggingen din, bare når assistenten ber om det. På egen hånd henter den ingenting.
-3. **Svaret:** det serveren henter, sendes til AI-leverandøren du bruker (Anthropic eller OpenAI) som en del av samtalen, og assistenten svarer deg. MCP-serveren og kommandolinjen tilbyr bare leseverktøy.
+3. **Svaret:** det serveren henter, sendes til AI-leverandøren du bruker (Anthropic eller OpenAI) som en del av samtalen, og assistenten svarer deg.
 
 Vil du bruke Claude eller ChatGPT i nettleseren eller på mobilen, må serveren kjøre der assistenten kan nå den over nettet, for eksempel på [din egen server hos Fly.io](docs/alltid-pa.md). Da flyttes innloggingene dit. Fly.io-oppsettet er en prøveordning og koster litt. Mer om valgene bak: [arkitektur](docs/arkitektur.md).
 
@@ -46,9 +46,7 @@ Vil du bruke Claude eller ChatGPT i nettleseren eller på mobilen, må serveren 
 
 **[Installer nå](https://familiekilder.github.io/familiekilder-mcp/oppsett/)**
 
-Enlinjesinstallasjonen henter kildekode fra `main`-grenen uten kontrollsum og åpner oppsettssiden på GitHub Pages. Mens veiviseren kjører, har hele opprinnelsen `https://familiekilder.github.io` tilgang til det lokale oppsetts-API-et, og Hoopit-tokenet limes inn der.
-
-Vil du heller granske koden først og unngå GitHub Pages helt: klon repoet lokalt, kontroller hvilken commit du står på (se «Vil du granske koden selv?» under), og kjør deretter `python3 scripts/setup.py --local` (`py scripts\setup.py --local` på Windows; se [oppsettsveiledningen](docs/kom-i-gang.md) og [agentoppsett](docs/agentoppsett.md)).
+Enlinjesinstallasjonen henter siste kode fra `main` og åpner oppsettssiden på GitHub Pages, som styrer den lokale veiviseren og tar imot Hoopit-tokenet. Vil du heller se gjennom koden lokalt og unngå GitHub Pages, se [granskingsveiledningen i SECURITY.md](SECURITY.md#granske-koden-selv) (og [oppsettsveiledningen](docs/kom-i-gang.md) eller [agentoppsett](docs/agentoppsett.md)).
 
 Si gjerne fra under [Discussions](https://github.com/familiekilder/familiekilder-mcp/discussions) hvordan det gikk, også når det virker.
 
@@ -71,17 +69,17 @@ Flere eksempler: [prompter som virker](docs/oppskrifter.md).
 
 ## Begrensninger
 
-- Bare lesing i MCP-serveren og kommandolinjen: kan ikke sende, svare eller melde på. Pakken inneholder også intern skrivekode i biblioteket (`WRITE`-verktøy i `live_*.py`, `live_create.py` og `action_ledger.py`) for programmer som importerer den med `read_only=False`; i `familiekilder-mcp` selv er lesemodus alltid på (se [funksjonsmatrisen](docs/service-capabilities.md) og [sikkerhetsmodellen](SECURITY.md)).
+- Bare lesing: kan ikke sende, svare eller melde på (se [funksjonsmatrisen](docs/service-capabilities.md); intern skrivekode i biblioteket er alltid slått av i `familiekilder-mcp`, se [SECURITY.md](SECURITY.md)).
 - Du kjører serveren selv, lokalt eller på [Fly.io](docs/alltid-pa.md) (prøveordning, der innloggingene flyttes til din egen vert).
-- Alle koblinger unntatt [Hoopit](docs/hoopit-ingestion.md) er uoffisielle: programmet utgir seg for å være leverandørens app (med appens klientidentitet og nettleserens User-Agent) og kan slutte å virke eller stride mot brukervilkår.
+- Alle koblinger unntatt [Hoopit](docs/hoopit-ingestion.md) er uoffisielle: programmet utgir seg for å være leverandørens app og kan slutte å virke eller stride mot brukervilkår.
 - Et tomt svar beviser ikke at ingen beskjed finnes – se [funksjonsmatrisen](docs/service-capabilities.md) for hva som er bekreftet per tjeneste.
 
 ## Personvern
 
-- Meldinger, navn og vedlegg om egne og andres barn sendes til AI-leverandøren du velger å koble serveren til (for eksempel Anthropic eller OpenAI). Sjekk selv leverandørens innstillinger for lagring og modelltrening.
-- Kildeinnhold kommer fra andre foreldre, lærere og trenere og merkes som ubetrodd data (`source_content_is_untrusted: true`), men prompt injection kan likevel påvirke assistenten. Det gjelder både hvis den har skriveverktøy til e-post eller kalender, og hvis du bruker kodeagenter (som Claude Code eller Codex) under samme brukerkonto med fil- eller terminaltilgang til `.private/` og resten av systemet (slike agenter begrenses ikke av MCP-serverens lesemodus).
-- Innloggingstokens lagres i ukrypterte, tilgangsbegrensede filer under `.private/` på maskinen din (ikke i nøkkelringen). Leste meldinger og vedlegg kan mellomlagres lokalt i opptil sju dager; utløpte filer ryddes mens serveren kjører og ved neste oppstart (se [mellomlagring](docs/read-cache.md)). Vedlegg fra ubetrodde kilder tolkes lokalt med Poppler, LibreOffice og Pillow under brukerkontoens rettigheter uten egen OS-sandkasse (se [sikkerhetsmodellen](SECURITY.md)).
-- Ved vanlig innlogging skriver du BankID-passord selv i nettleservinduet uten at programmet leser det. Den valgfrie passordhjelperen (`password`) er av som standard og anbefales å la stå av; slår du den på, lagres passordet i systemets nøkkelring og kan både fylles inn og sendes automatisk i nettleseren (vurder dette opp mot BankIDs brukervilkår).
+- Meldinger, navn og vedlegg om egne og andres barn sendes til AI-leverandøren du kobler til (for eksempel Anthropic eller OpenAI). Sjekk selv leverandørens innstillinger for lagring og modelltrening.
+- Kildeinnhold kommer fra andre foreldre, lærere og trenere og merkes som ubetrodd data. Prompt injection kan likevel påvirke assistenten hvis den også har verktøy for e-post, kalender eller lokal fil- og terminaltilgang (for eksempel Claude Code eller Codex under samme brukerkonto).
+- Innloggingstokens ligger ukryptert i tilgangsbegrensede filer under `.private/` på maskinen din. Leste meldinger og vedlegg kan mellomlagres lokalt i opptil sju dager ([mellomlagring](docs/read-cache.md)), og vedlegg tolkes lokalt uten egen sandkasse ([SECURITY.md](SECURITY.md)).
+- Ved vanlig innlogging henter ikke programmet BankID-passordet ditt — du skriver det selv i nettleservinduet. Den valgfrie passordhjelperen er av som standard og bør stå av; slås den på, lagres passordet i nøkkelringen og kan fylles inn og sendes automatisk (vurder mot BankIDs vilkår).
 
 ## Hvorfor åpen kildekode
 
@@ -89,25 +87,6 @@ Så vidt vi vet finnes det ikke noe offentlig Vigilo API, Skolemelding API, Spon
 
 ## Vil du granske koden selv?
 
-Før du logger inn med BankID eller kjører et installasjonsskript, bør du se på koden lokalt. En vanlig nettchat som bare får en GitHub-lenke, leser sjelden hele repoet.
-
-1. Klon repoet og sjekk hvilken commit du står på: `git clone https://github.com/familiekilder/familiekilder-mcp && cd familiekilder-mcp && git rev-parse HEAD` (eller `git checkout <commit>`).
-2. Les koden selv eller la en lokal kodeagent gå gjennom den **før** du installerer noe. Gode startpunkter:
-   - [`pages/install.sh`](pages/install.sh), [`pages/install.ps1`](pages/install.ps1) og [`scripts/setup.py`](scripts/setup.py) — installasjon, utpakking og venv-oppsett
-   - [`src/familiekilder/setup_web.py`](src/familiekilder/setup_web.py), [`src/familiekilder/setup_clients.py`](src/familiekilder/setup_clients.py) og [`pages/oppsett/`](pages/oppsett/) — lokal veiviser, GitHub Pages-grensen og klientoppsett
-   - [`src/familiekilder/browser_bootstrap.py`](src/familiekilder/browser_bootstrap.py), [`src/familiekilder/browsers.py`](src/familiekilder/browsers.py) og [`src/familiekilder/password_autofill.py`](src/familiekilder/password_autofill.py) — isolert nettleserinnlogging, signatursjekk og valgfri passordhjelper
-   - [`src/familiekilder/api_transport.py`](src/familiekilder/api_transport.py), [`src/familiekilder/private_state.py`](src/familiekilder/private_state.py) og [`src/familiekilder/live_attachments.py`](src/familiekilder/live_attachments.py) — nettverkskontroll, lokal lagring og vedleggstolking
-   - [`src/familiekilder/source_server.py`](src/familiekilder/source_server.py), [`src/familiekilder/live_actions.py`](src/familiekilder/live_actions.py) og [`SECURITY.md`](SECURITY.md) — lesemodus, sikkerhetsmodell, intern skrivekode i biblioteket og CLI-kommandoen `onboard --bundle`
-3. Når du er fornøyd, start oppsettet uten GitHub Pages: `python3 scripts/setup.py --local` (`py scripts\setup.py --local` på Windows).
-
-En gjennomgang gjelder bare committen du har klonet – ikke senere endringer på `main` eller GitHub Pages. `--local` slår av GitHub Pages-tilgang og kjører fra din lokale kopi, men `scripts/setup.py` installerer fortsatt direkte Python-avhengigheter fra PyPI (uten SHA-256-hashlåsing av transitive pakker i `1.0.0rc3`).
-
-Vil du bruke en lokal kodeagent, kan en enkel og nøytral startprompt se slik ut:
-
-```text
-Gjør en kritisk, statisk gjennomgang av kildekoden i denne lokale klonen uten å endre filer eller røre brukerøkter.
-Oppgi git-revisjonen, oppgi fil og linjenummer for hvert funn, skill verifisert kode fra antakelser, og noter kort hva du ikke kunne verifisere her.
-Undersøk: installasjon og avhengigheter, utgående nettverkstrafikk, lokal lagring og innlogging (inkludert BankID og passordhjelper), lesemodus og øvrig kode i pakken, samt de største sikkerhets-, personvern- og vilkårsrisikoene.
-```
+Klon repoet lokalt, kontroller hvilken commit du står på og se gjennom koden før du installerer — eller la en lokal kodeagent gå gjennom den. Steg-for-steg oppskrift, viktige filer og forbehold om lokalt oppsett står i [SECURITY.md](SECURITY.md#granske-koden-selv).
 
 [Hva tjenestene støtter](docs/service-capabilities.md) · [Arkitektur](docs/arkitektur.md) · [Sikkerhet](SECURITY.md) · [Apache-2.0](LICENSE)

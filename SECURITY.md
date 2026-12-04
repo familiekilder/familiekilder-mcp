@@ -148,14 +148,69 @@ Slik er grensen mellom nettleseren, oppsettssiden og den lokale serveren satt:
 - **Bibliotekskode som ikke brukes av `familiekilder-mcp` selv.**
   Python-pakken er også laget for å kunne importeres som bibliotek av andre
   programmer. Derfor inneholder pakken intern skrivekode (`WRITE`-verktøy i
-  `live_*.py`, `live_create.py` og `action_ledger.py`), utvidelseskroker i
-  `source_server.py` (`build_server(..., read_only=False)`, `extensions`,
-  `finalize`), støtte for `FAMILIEKILDER_HOSTED=1` (nettleserinnlogging i en
-  isolert Xvfb-økt) og CLI-kommandoen `onboard --bundle`
-  (`provider_bundle.py`, `provider_contract.py`). Når du kjører
-  `familiekilder-mcp`, er lesemodus alltid på (`read_only=True`),
-  `FAMILIEKILDER_HOSTED` er ikke satt, og `PINNED_PROVIDER_KEYS` er tom slik
-  at `onboard --bundle` avviser alle pakker.
+  `live_*.py` og `action_ledger.py`), utvidelseskroker i `source_server.py`
+  (`build_server(..., read_only=False)`, `extensions`, `finalize`), støtte for
+  `FAMILIEKILDER_HOSTED=1` (nettleserinnlogging i en isolert Xvfb-økt) og
+  CLI-kommandoen `onboard --bundle` (`provider_bundle.py`,
+  `provider_contract.py`). Når du kjører `familiekilder-mcp`, er lesemodus
+  alltid på (`read_only=True`), `FAMILIEKILDER_HOSTED` er ikke satt, og
+  `PINNED_PROVIDER_KEYS` er tom slik at `onboard --bundle` avviser alle pakker.
+- **Kodeagenter under samme OS-bruker.** Hvis MCP-serveren kobles til en lokal
+  kodeagent med fil- eller terminaltilgang (for eksempel Claude Code eller
+  Codex), kjører agenten under samme brukerkonto som eier `.private/` og
+  Python-miljøet. En slik agent begrenses ikke av MCP-serverens lesemodus.
+
+## Granske koden selv
+
+Før du kjører et installasjonsskript eller logger inn med BankID, kan du se
+gjennom hele kildekoden lokalt uten å bruke GitHub Pages:
+
+1. Klon repoet og sjekk hvilken revisjon du står på:
+   `git clone https://github.com/familiekilder/familiekilder-mcp && cd familiekilder-mcp && git rev-parse HEAD`
+   (eller `git checkout <commit>`).
+2. Gransk koden — selv eller med en lokal kodeagent — **før** du installerer
+   noe. Søk gjerne gjennom hele kodebasen; sentrale startpunkter er:
+   - [`pages/install.sh`](pages/install.sh), [`pages/install.ps1`](pages/install.ps1),
+     [`scripts/setup.py`](scripts/setup.py) og [`pyproject.toml`](pyproject.toml)
+     — installasjon, utpakking, venv-oppsett og avhengigheter
+   - [`src/familiekilder/setup_web.py`](src/familiekilder/setup_web.py),
+     [`src/familiekilder/setup_clients.py`](src/familiekilder/setup_clients.py)
+     og [`pages/oppsett/`](pages/oppsett/) — lokal veiviser, GitHub Pages-tilgang
+     og klientoppsett
+   - [`src/familiekilder/browser_bootstrap.py`](src/familiekilder/browser_bootstrap.py),
+     [`src/familiekilder/browsers.py`](src/familiekilder/browsers.py),
+     [`src/familiekilder/password_autofill.py`](src/familiekilder/password_autofill.py),
+     [`src/familiekilder/login_passwords.py`](src/familiekilder/login_passwords.py)
+     og [`src/familiekilder/hoopit_auth.py`](src/familiekilder/hoopit_auth.py) —
+     nettleserinnlogging, signatursjekk, valgfri passordhjelper og Hoopit-token
+   - [`src/familiekilder/api_transport.py`](src/familiekilder/api_transport.py),
+     [`src/familiekilder/data/client-defaults.json`](src/familiekilder/data/client-defaults.json),
+     [`src/familiekilder/private_state.py`](src/familiekilder/private_state.py)
+     og [`src/familiekilder/live_attachments.py`](src/familiekilder/live_attachments.py)
+     — nettverkskontroll, appidentitet, lokal lagring og vedleggstolking
+   - [`src/familiekilder/source_server.py`](src/familiekilder/source_server.py),
+     [`src/familiekilder/live_actions.py`](src/familiekilder/live_actions.py),
+     [`src/familiekilder/remote_http.py`](src/familiekilder/remote_http.py),
+     [`src/familiekilder/remote_auth.py`](src/familiekilder/remote_auth.py),
+     [`src/familiekilder/session_move.py`](src/familiekilder/session_move.py) og
+     [`src/familiekilder/deploy_fly.py`](src/familiekilder/deploy_fly.py) —
+     lesemodus, intern bibliotekskode og valgfri egen vert
+3. Når du er klar, start oppsettet uten GitHub Pages:
+   `python3 scripts/setup.py --local` (`py scripts\setup.py --local` på Windows).
+
+En gjennomgang gjelder bare committen du har klonet — ikke senere endringer på
+`main` eller GitHub Pages. `--local` slår av GitHub Pages-tilgang og kjører fra
+din lokale kopi, men `scripts/setup.py` henter fortsatt direkte og transitive
+Python-avhengigheter fra PyPI (eller konfigurert pakkeindeks) uten
+SHA-256-hashlåsing i `1.0.0rc3`.
+
+Eksempelprompt for en lokal kodeagent:
+
+```text
+Gjør en kritisk, statisk gjennomgang av kildekoden i denne lokale klonen uten å endre filer eller røre brukerøkter.
+Oppgi git-revisjonen, oppgi fil og linjenummer for hvert funn, skill verifisert kode fra antakelser, og noter kort hva du ikke kunne verifisere her.
+Undersøk: installasjon og avhengigheter, utgående nettverkstrafikk, lokal lagring og innlogging (inkludert BankID og passordhjelper), lesemodus og øvrig kode i pakken, samt de største sikkerhets-, personvern- og vilkårsrisikoene.
+```
 
 ## Del aldri hemmeligheter
 
